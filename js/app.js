@@ -2,18 +2,13 @@
    HAAH — A little warmth for someone.
    WebGL2 glass shader (Canvas 2D fallback), procedural
    film-like winter scenes, breath (mic / hold) & finger-wipe simulation,
-   procedural Web Audio ambience, letter codec + sharing.
+   procedural Web Audio ambience, letter codec + sharing, and shared
+   windows many people leave warmth on (Supabase).
    ---------------------------------------------------------------------
-   Server sharing (optional, recommended): fill in Supabase below, or set
-   window.HAAH_CONFIG before this script. SQL is in README section at the
-   bottom of this file. Without it, the letter is packed into the link
-   fragment (#d=...) — that link still opens on any device, but it is long.
+   Server settings: js/config.js (window.HAAH_CONFIG). Setup: SETUP.md.
    ===================================================================== */
 'use strict';
-const CONFIG = Object.assign({
-  supabaseUrl: '',        // e.g. 'https://xxxx.supabase.co'
-  supabaseAnonKey: ''     // the project's anon public key
-}, window.HAAH_CONFIG || {});
+const CONFIG = Object.assign({ supabaseUrl: '', supabaseAnonKey: '', oauthProviders: [] }, window.HAAH_CONFIG || {});
 
 /* ---------------- utils ---------------- */
 const $ = s => document.querySelector(s);
@@ -619,14 +614,19 @@ precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uBg, uFog, uClr, uDrop, uNoise;
 uniform vec2 uRes, uFogPx, uCam;
-uniform float uTime, uZoom, uFogGain, uDropGain, uWarm, uFogBase, uAspect;
+uniform float uTime, uZoom, uFogGain, uDropGain, uWarm, uFogBase, uAspect, uShift;
 const vec2 D[8] = vec2[8](vec2(-.326,-.406),vec2(-.840,-.074),vec2(-.696,.457),vec2(-.203,.621),vec2(.962,-.195),vec2(.473,-.480),vec2(.519,.767),vec2(.185,-.893));
 vec3 bgAt(vec2 uv, float lod){ vec2 u = (uv-.5)/uZoom + .5 + uCam; return textureLod(uBg, clamp(u,.002,.998), lod).rgb; }
 vec3 blurBg(vec2 uv, float a){ float lod = 1.2 + a*3.; vec2 r = vec2(1./uAspect,1.)*(.004 + a*.026); vec3 c = vec3(0.);
   for(int i=0;i<8;i++) c += bgAt(uv + D[i]*r, lod); return c*.125; }
 float fogAt(vec2 uv){ return texture(uFog,uv).a*(1.-texture(uClr,uv).a); }
 void main(){
-  vec2 uv = vUv;
+  vec2 uv = vec2(vUv.x + uShift, vUv.y);
+  if (uv.x < 0. || uv.x > 1.) { // the wall between two windows while the gaze moves sideways
+    float gw = texture(uNoise, gl_FragCoord.xy/256. + vec2(fract(uTime*12.97), fract(uTime*7.13))).r - .5;
+    vec3 wall = vec3(.030,.043,.058) + vec3(.91,.78,.63)*.03*smoothstep(1.2,0.,length(vec2((vUv.x-.5)*uAspect, vUv.y-1.05)));
+    o = vec4(wall + gw*.03, 1.); return;
+  }
   float fr = texture(uFog,uv).a*uFogGain, cl = texture(uClr,uv).a;
   float f0 = fr*(1.-cl);
   vec2 nuv = uv*vec2(uAspect,1.);
@@ -670,7 +670,7 @@ void main(){
   col += vec3(.75,.82,.88)*.016*refl + vec3(.91,.78,.63)*warmIn*.03;
   col = col*.96 + vec3(.010,.016,.026);
   float l = dot(col, vec3(.299,.587,.114)); col = mix(vec3(l), col, .9);
-  vec2 vc = (uv-.5)*vec2(uAspect,1.)/max(uAspect,1.);
+  vec2 vc = (vUv-.5)*vec2(uAspect,1.)/max(uAspect,1.);
   col *= mix(1., .66, smoothstep(.32, .95, length(vc)*1.25));
   float gr = texture(uNoise, gl_FragCoord.xy/256. + vec2(fract(uTime*12.97), fract(uTime*7.13))).r - .5;
   col += gr*.045;
@@ -687,7 +687,7 @@ class GLRenderer {
     gl.useProgram(pr); this.pr = pr;
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.u = {}; for (const n of ['uBg', 'uFog', 'uClr', 'uDrop', 'uNoise', 'uRes', 'uFogPx', 'uCam', 'uTime', 'uZoom', 'uFogGain', 'uDropGain', 'uWarm', 'uFogBase', 'uAspect']) this.u[n] = gl.getUniformLocation(pr, n);
+    this.u = {}; for (const n of ['uBg', 'uFog', 'uClr', 'uDrop', 'uNoise', 'uRes', 'uFogPx', 'uCam', 'uTime', 'uZoom', 'uFogGain', 'uDropGain', 'uWarm', 'uFogBase', 'uAspect', 'uShift']) this.u[n] = gl.getUniformLocation(pr, n);
     this.tex = {};
     ['bg', 'fog', 'clr', 'drop', 'noise'].forEach((k, i) => {
       const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -709,7 +709,7 @@ class GLRenderer {
     if (S.up.fog) this.upload('fog', g.fog); if (S.up.clr) this.upload('clr', g.clr); if (S.up.drop) this.upload('drop', g.drop);
     gl.uniform2f(u.uRes, this.canvas.width, this.canvas.height); gl.uniform2f(u.uFogPx, 1 / g.fog.width, 1 / g.fog.height); gl.uniform2f(u.uCam, S.cam[0], S.cam[1]);
     gl.uniform1f(u.uTime, S.t % 100); gl.uniform1f(u.uZoom, S.zoom); gl.uniform1f(u.uFogGain, g.fogGain); gl.uniform1f(u.uDropGain, g.dropGain);
-    gl.uniform1f(u.uWarm, S.warm); gl.uniform1f(u.uFogBase, S.fogBase); gl.uniform1f(u.uAspect, this.canvas.width / this.canvas.height);
+    gl.uniform1f(u.uWarm, S.warm); gl.uniform1f(u.uFogBase, S.fogBase); gl.uniform1f(u.uAspect, this.canvas.width / this.canvas.height); gl.uniform1f(u.uShift, S.shift || 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }
@@ -717,7 +717,8 @@ class CanvasRenderer { // fallback when WebGL2 is unavailable
   constructor(canvas) { this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.tmp = mk(2, 2); this.tx = this.tmp.getContext('2d'); this.small = mk(2, 2); this.sx = this.small.getContext('2d'); this.kind = 'canvas'; }
   resize(w, h) { this.canvas.width = w; this.canvas.height = h; this.vig = mk(w, h); const v = this.vig.getContext('2d'), g = v.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, Math.hypot(w, h) * .6); g.addColorStop(0, 'rgba(6,12,20,0)'); g.addColorStop(1, 'rgba(6,12,20,.5)'); v.fillStyle = g; v.fillRect(0, 0, w, h); }
   render(S) {
-    const c = this.ctx, W = this.canvas.width, H = this.canvas.height, g = S.glass, bg = S.bg, z = S.zoom;
+    const c = this.ctx, W = this.canvas.width, H = this.canvas.height, g = S.glass, bg = S.bg, z = S.zoom, sh = S.shift || 0;
+    if (sh) { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#0a121a'; c.fillRect(0, 0, W, H); c.setTransform(1, 0, 0, 1, -sh * W, 0); }
     const bw = bg.width / z, bh = bg.height / z, bx = (bg.width - bw) / 2 + S.cam[0] * bg.width, by = (bg.height - bh) / 2 + S.cam[1] * bg.height;
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.drawImage(bg, bx, by, bw, bh, 0, 0, W, H);
     const fw = g.fog.width, fh = g.fog.height;
@@ -729,6 +730,7 @@ class CanvasRenderer { // fallback when WebGL2 is unavailable
     t.globalCompositeOperation = 'source-over';
     c.globalAlpha = .92 * g.fogGain; c.drawImage(this.tmp, 0, 0, W, H); c.globalAlpha = 1;
     S.drops.renderLook(c, W / fw, g.dropGain);
+    c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(this.vig, 0, 0);
   }
 }
@@ -858,8 +860,8 @@ class MicBreath {
 const Codec = {
   q: 1024,
   rdp(p, eps) { const n = p.length / 2; if (n < 3) return p.slice(); const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const st = [[0, n - 1]];
-    while (st.length) { const [a, b] = st.pop(); let md = 0, mi = -1; const ax = p[a * 2], ay = p[a * 2 + 1], bx = p[b * 2], by = p[b * 2 + 1], L = Math.hypot(bx - ax, by - ay) || 1e-9;
-      for (let i = a + 1; i < b; i++) { const d = Math.abs((bx - ax) * (ay - p[i * 2 + 1]) - (ax - p[i * 2]) * (by - ay)) / L; if (d > md) { md = d; mi = i; } }
+    while (st.length) { const [a, b] = st.pop(); let md = 0, mi = -1; const ax = p[a * 2], ay = p[a * 2 + 1], bx = p[b * 2], by = p[b * 2 + 1], L = Math.hypot(bx - ax, by - ay); // closed loops (start = end) measure from the start point
+      for (let i = a + 1; i < b; i++) { const d = L < 1e-6 ? Math.hypot(p[i * 2] - ax, p[i * 2 + 1] - ay) : Math.abs((bx - ax) * (ay - p[i * 2 + 1]) - (ax - p[i * 2]) * (by - ay)) / L; if (d > md) { md = d; mi = i; } }
       if (md > eps && mi > 0) { keep[mi] = 1; st.push([a, mi], [mi, b]); } }
     const o = []; for (let i = 0; i < n; i++) if (keep[i]) o.push(p[i * 2], p[i * 2 + 1]); return o; },
   encode(strokes) {
@@ -888,10 +890,7 @@ const cleanText = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' 
 const Store = {
   get server() { return !!(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey); },
   base() { return location.href.split('#')[0].split('?')[0]; },
-  async rpc(fn, body) {
-    const r = await fetch(CONFIG.supabaseUrl.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CONFIG.supabaseAnonKey, Authorization: 'Bearer ' + CONFIG.supabaseAnonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('server ' + r.status + ' ' + (await r.text()).slice(0, 200)); return r.json();
-  },
+  rpc(fn, body) { return Api.call(fn, body, false); },
   async save(L) {
     const drawing = b64u.enc(Codec.encode(L.strokes));
     if (this.server) {
@@ -928,16 +927,16 @@ const Store = {
    KEEPSAKE IMAGE — a still of the fogged window with the letter
    ===================================================================== */
 function blurCanvas(src, w, h, f = 12) { const s = mk(w / f, h / f), sx = s.getContext('2d'); sx.drawImage(src, 0, 0, s.width, s.height); const m = mk(w / (f / 2), h / (f / 2)), mx = m.getContext('2d'); mx.imageSmoothingQuality = 'high'; mx.drawImage(s, 0, 0, m.width, m.height); const o = mk(w, h), ox = o.getContext('2d'); ox.imageSmoothingQuality = 'high'; ox.drawImage(m, 0, 0, w, h); return o; }
-function renderStill(L, W, H, opt = {}) {
-  const sc = SCENES[L.scene], d = buildScene(L.scene, W, H), out = mk(W, H), c = out.getContext('2d');
+function renderStill(sceneIdx, W, H, paintMask) {
+  const sc = SCENES[sceneIdx], d = buildScene(sceneIdx, W, H), out = mk(W, H), c = out.getContext('2d');
   c.drawImage(d.canvas, 0, 0); if (sc.dyn) sc.dyn(c, W, H, 3.2, d.st, d.N);
   const R = mulberry32(5); for (let i = 0; i < 160; i++) { const z = R() * R(), r = (1 + z * 8) * H / 900; c.globalAlpha = .45 * (z > .6 ? .4 : 1); c.drawImage(SOFT, R() * W - r, R() * H - r, r * 2, r * 2); } c.globalAlpha = 1;
   const fog = blurCanvas(out, W, H, 14), fx = fog.getContext('2d');
   const diff = blurCanvas(out, W, H, 40);
   fx.globalCompositeOperation = 'lighter'; fx.globalAlpha = .55; fx.drawImage(diff, 0, 0); fx.globalAlpha = 1;
   fx.globalCompositeOperation = 'source-over'; fx.fillStyle = `rgba(150,166,182,${.38 + sc.fogBase * .2})`; fx.fillRect(0, 0, W, H);
-  const mask = mk(W, H), mx = mask.getContext('2d'), T = fitLetter(L.strokes, W, H, { cy: opt.cy || .46, mh: opt.mh || .56, mw: .82 });
-  L.strokes.forEach((s, i) => paintStroke(mx, T, s, i));
+  const mask = mk(W, H), mx = mask.getContext('2d');
+  if (paintMask) paintMask(mx);
   const shape = mk(W, H), sx = shape.getContext('2d'), g = sx.createRadialGradient(W / 2, H * .46, 0, W / 2, H * .46, Math.max(W, H) * .72);
   g.addColorStop(0, 'rgba(255,255,255,.94)'); g.addColorStop(.62, 'rgba(255,255,255,.86)'); g.addColorStop(1, 'rgba(255,255,255,.35)'); sx.fillStyle = g; sx.fillRect(0, 0, W, H);
   sx.globalCompositeOperation = 'destination-out'; sx.drawImage(mask, 0, 0);
@@ -949,7 +948,7 @@ function renderStill(L, W, H, opt = {}) {
   return { canvas: out, c };
 }
 function renderKeepsake(L) {
-  const W = 1080, H = 1350, { canvas, c } = renderStill(L, W, H);
+  const W = 1080, H = 1350, { canvas, c } = renderStill(L.scene, W, H, mx => { const T = fitLetter(L.strokes, W, H, { cy: .46, mh: .56, mw: .82 }); L.strokes.forEach((s, i) => paintStroke(mx, T, s, i)); });
   const F = '"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif';
   c.fillStyle = 'rgba(232,239,243,.82)'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
   c.font = `200 30px ${F}`; if ('letterSpacing' in c) c.letterSpacing = '18px'; c.fillText('HAAH', W / 2 + 9, 96); if ('letterSpacing' in c) c.letterSpacing = '0px';
@@ -969,6 +968,235 @@ async function saveCanvas(canvas, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); return true;
 }
 
+
+/* =====================================================================
+   SERVER — Supabase REST (PostgREST RPC + GoTrue auth), no SDK needed.
+   Owners sign in (anonymously at first, by e-mail link / code or an
+   OAuth provider to use other devices). Visitors never sign in.
+   ===================================================================== */
+const Auth = {
+  K: 'haah.session', s: null,
+  load() { try { this.s = JSON.parse(localStorage.getItem(this.K) || 'null'); } catch (e) { this.s = null; } },
+  save(s) { this.s = s; try { s ? localStorage.setItem(this.K, JSON.stringify(s)) : localStorage.removeItem(this.K); } catch (e) { } },
+  url(p) { return CONFIG.supabaseUrl.replace(/\/$/, '') + '/auth/v1' + p; },
+  async req(p, { method = 'POST', body, token } = {}) {
+    const r = await fetch(this.url(p), { method, headers: Object.assign({ apikey: CONFIG.supabaseAnonKey, 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body ? JSON.stringify(body) : undefined });
+    const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { }
+    if (!r.ok) { const e = new Error((j && (j.msg || j.message || j.error_description || j.error)) || 'auth ' + r.status); e.status = r.status; e.code = j && (j.error_code || j.code); throw e; }
+    return j;
+  },
+  keep(j) {
+    if (!j || !j.access_token) throw new Error('no session');
+    const u = j.user ? { id: j.user.id, email: j.user.email || '', anon: !!j.user.is_anonymous } : null;
+    return this.save({ access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || Math.floor(Date.now() / 1000) + (j.expires_in || 3600), user: u }), this.s;
+  },
+  async token() {
+    if (!this.s || !this.s.access_token) return null;
+    if (this.s.expires_at - 60 > Date.now() / 1000) return this.s.access_token;
+    if (!this._ref) this._ref = this.req('/token?grant_type=refresh_token', { body: { refresh_token: this.s.refresh_token } })
+      .then(j => { const u = this.s && this.s.user; this.keep(j); if (!this.s.user) this.s.user = u, this.save(this.s); return this.s.access_token; },
+        e => { if (e.status >= 400 && e.status < 500) this.save(null); return null; })
+      .finally(() => { this._ref = null; });
+    return this._ref;
+  },
+  async ensure() { // a session that may own windows: the current one, or a fresh anonymous one
+    if (await this.token()) return this.s;
+    try { return this.keep(await this.req('/signup', { body: { data: {} } })); }
+    catch (e) { const er = new Error('needlogin'); er.cause = e; throw er; }
+  },
+  redirect() { return Store.base(); },
+  sendLink(email) { return this.req('/otp?redirect_to=' + encodeURIComponent(this.redirect()), { body: { email, create_user: true } }); },
+  async verify(email, code) { return this.keep(await this.req('/verify', { body: { type: 'email', email, token: code } })); },
+  oauth(p) { location.href = this.url('/authorize?provider=' + encodeURIComponent(p) + '&redirect_to=' + encodeURIComponent(this.redirect())); },
+  fromHash(h) { // implicit-flow redirect: #access_token=…&refresh_token=…
+    const q = new URLSearchParams(h.replace(/^#/, '')); if (!q.get('access_token')) return false;
+    this.keep({ access_token: q.get('access_token'), refresh_token: q.get('refresh_token'), expires_at: +q.get('expires_at') || 0, expires_in: +q.get('expires_in') || 3600 });
+    return true;
+  },
+  async user() {
+    const t = await this.token(); if (!t) return null;
+    try { const u = await this.req('/user', { method: 'GET', token: t }); this.s.user = { id: u.id, email: u.email || '', anon: !!u.is_anonymous }; this.save(this.s); } catch (e) { }
+    return this.s && this.s.user;
+  },
+  async logout() { const t = this.s && this.s.access_token; this.save(null); if (t) { try { await this.req('/logout', { token: t }); } catch (e) { } } },
+  get signedIn() { return !!(this.s && this.s.user && this.s.user.id && !this.s.user.anon); },
+  get email() { return (this.s && this.s.user && this.s.user.email) || ''; }
+};
+const Api = {
+  async call(fn, body, withAuth = true) {
+    const t = withAuth ? await Auth.token() : null;
+    const send = tok => fetch(CONFIG.supabaseUrl.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CONFIG.supabaseAnonKey, Authorization: 'Bearer ' + (tok || CONFIG.supabaseAnonKey), 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    let r;
+    try { r = await send(t); if (r.status === 401 && t) r = await send(null); }
+    catch (e) { const er = new Error('network'); er.code = 'network'; throw er; }
+    const txt = await r.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { }
+    if (!r.ok) { const m = (j && j.message) || ''; const code = (m.match(/^haah:(\w+)/) || [])[1] || (r.status === 401 || r.status === 403 ? 'auth' : 'server'); const e = new Error(code); e.code = code; e.detail = m; throw e; }
+    return j;
+  }
+};
+// windows created on this device, with the owner keys that prove it
+const Mine = {
+  K: 'haah.windows',
+  all() { try { return JSON.parse(localStorage.getItem(this.K) || '[]'); } catch (e) { return []; } },
+  get(id) { return this.all().find(x => x.id === id) || null; },
+  add(o) { try { const a = this.all().filter(x => x.id !== o.id); a.unshift(o); localStorage.setItem(this.K, JSON.stringify(a.slice(0, 60))); } catch (e) { } },
+  remove(id) { try { localStorage.setItem(this.K, JSON.stringify(this.all().filter(x => x.id !== id))); } catch (e) { } },
+  async claim() {
+    const a = this.all().filter(x => x.key); if (!a.length || !(await Auth.token())) return 0;
+    try { return await Api.call('haah_claim', { p_items: a.slice(0, 50).map(x => ({ id: x.id, key: x.key })) }); } catch (e) { return 0; }
+  }
+};
+const VISITOR = (() => { try { let v = localStorage.getItem('haah.visitor'); if (!v) { v = randomId(12); localStorage.setItem('haah.visitor', v); } return v; } catch (e) { return randomId(12); } })();
+const ERR = {
+  notfound: '창문을 찾을 수 없어요.', closed: '지금은 이 창문이 새 온기를 받지 않아요.',
+  rate: '짧은 시간에 온기가 너무 많이 도착했어요. 잠시 후 다시 남겨주세요.', busy: '지금 이 창문에 온기가 몰리고 있어요. 잠시 후 다시 시도해 주세요.',
+  full: '이 창문은 온기로 가득 찼어요.', date: '공개 날짜를 다시 확인해 주세요.', limit: '창문은 한 사람당 30개까지 만들 수 있어요.',
+  auth: '이 창문을 관리할 권한이 없어요.', forbidden: '이 창문을 관리할 권한이 없어요.', bad: '온기를 읽을 수 없어요. 다시 남겨주세요.',
+  network: '인터넷 연결을 확인해 주세요.', server: '서버와 연결하지 못했어요. 잠시 후 다시 시도해 주세요.'
+};
+const errText = e => ERR[e && e.code] || ERR.server;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad2 = n => String(n).padStart(2, '0');
+function nextDate(m, d) { const now = new Date(); let t = new Date(now.getFullYear(), m - 1, d, 0, 0, 0); if (t - now < 10 * 60e3) t = new Date(now.getFullYear() + 1, m - 1, d, 0, 0, 0); return t; }
+function fmtWhen(d, withTime) {
+  if (!d) return ''; const now = new Date(), y = d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '년 ' : '';
+  const hm = d.getHours() || d.getMinutes() ? ` ${d.getHours() < 12 ? '오전' : '오후'} ${(d.getHours() % 12) || 12}시${d.getMinutes() ? ' ' + d.getMinutes() + '분' : ''}` : (withTime ? ' 0시' : '');
+  return `${y}${d.getMonth() + 1}월 ${d.getDate()}일${hm}`;
+}
+function fmtLeft(ms) { const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400); return (d ? d + '일 ' : '') + `${pad2(Math.floor(s % 86400 / 3600))}:${pad2(Math.floor(s % 3600 / 60))}:${pad2(s % 60)}`; }
+function fmtStamp(iso) { const d = new Date(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function parseWindow(o) {
+  const w = { id: o.id, title: cleanText(o.title, 24), nick: cleanText(o.nickname, 16), frame: clamp(o.frame | 0, 0, 4), scene: clamp(o.scene | 0, 0, SCENES.length - 1), guide: cleanText(o.guide, 80),
+    mode: o.mode === 'secret' ? 'secret' : 'open', revealAt: o.reveal_at ? new Date(o.reveal_at) : null, accepting: !!o.accepting, count: o.count | 0, isOwner: !!o.is_owner,
+    revealed: !!o.revealed, newCount: o.new_count | 0, offset: o.now ? Date.parse(o.now) - Date.now() : 0, items: null, pages: 1 };
+  if (Array.isArray(o.warmths)) {
+    w.items = [];
+    for (const m of o.warmths) { try { const strokes = Codec.decode(b64u.dec(m.drawing)), bb = strokeBounds(strokes); if (bb) w.items.push({ id: m.id, strokes, bb, bw: +m.bw, bh: +m.bh, page: m.page | 0, x: +m.x, y: +m.y, scale: +m.scale, nick: cleanText(m.nickname, 12), created: m.created_at }); } catch (e) { } }
+    if (w.items.length) w.pages = Math.max(...w.items.map(m => m.page)) + 1;
+  }
+  return w;
+}
+const winLabel = w => [w.nick ? w.nick + '의 창문' : '', w.title].filter(Boolean).join(' · ') || '이름 없는 창문';
+
+/* ---------------- window panes: where warmths sit on the glass ---------------- */
+// square pane (css px) inside the frame opening, leaving room for the hint and the dock
+function paneRect(g, topUI, botUI) { if (g.arch) topUI = Math.max(topUI, g.op.y + g.arch + 12); if (g.k === 1) topUI = Math.max(topUI, g.op.y + g.op.h * .12 + g.t + 10); const op = g.op, avail = g.H - topUI - botUI, side = Math.max(120, Math.min(op.w * .9, avail, op.h * .92)); return { x: op.x + op.w / 2 - side / 2, y: topUI + (avail - side) / 2, side }; }
+function itemT(m, R) {
+  const k = m.scale * R.side, cx = (m.bb.x0 + m.bb.x1) / 2, cy = (m.bb.y0 + m.bb.y1) / 2, w = m.bw * m.scale * R.side, h = m.bh * m.scale * R.side;
+  return { k, ox: R.x + m.x * R.side - cx * k, oy: R.y + m.y * R.side - cy * k, rect: [R.x + m.x * R.side - w / 2, R.y + m.y * R.side - h / 2, w, h] };
+}
+// each drawing is clipped to the space it was given, so none can spill over another
+function paintItems(ctx, items, R, s) {
+  items.forEach((m, i) => {
+    const T = itemT(m, R), pd = 4; ctx.save(); ctx.beginPath(); ctx.rect((T.rect[0] - pd) * s, (T.rect[1] - pd) * s, (T.rect[2] + pd * 2) * s, (T.rect[3] + pd * 2) * s); ctx.clip();
+    m.strokes.forEach((st, j) => paintStroke(ctx, { k: T.k * s, ox: T.ox * s, oy: T.oy * s }, st, i * 37 + j)); ctx.restore();
+  });
+}
+
+/* =====================================================================
+   FRAMES — five window frames, painted in front of the glass
+   ===================================================================== */
+const FRAMES = [
+  { id: 'cabin', name: '나무로 된 오두막 창문', short: '오두막', icon: '<path d="M4 4h16v15H4zM7 7h10v9H7zM3 19.5h18"/>' },
+  { id: 'apartment', name: '도시 아파트의 넓은 창문', short: '아파트', icon: '<path d="M2.5 6h19v12h-19zM2.5 9h19M20 12.5v2.5"/>' },
+  { id: 'train', name: '오래된 기차 창문', short: '기차', icon: '<path d="M4 4h16v16H4zM9 7h6a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-3a3 3 0 0 1 3-3z"/>' },
+  { id: 'arch', name: '아치형 카페 창문', short: '아치 카페', icon: '<path d="M6 20V10a6 6 0 0 1 12 0v10zM6 10.5h12M12 4v6.5M8 6.2l4 4.3 4-4.3"/>' },
+  { id: 'simple', name: '심플한 사각형 창문', short: '심플', icon: '<path d="M5 5h14v14H5z"/>' }
+];
+const FRAME_MAT = [[[60, 51, 46], [33, 28, 25]], [[78, 88, 100], [44, 52, 62]], [[42, 56, 58], [21, 31, 33]], [[38, 50, 62], [19, 27, 36]], [[26, 38, 52], [13, 21, 31]]];
+function frameGeom(k, W, H) {
+  const M = Math.min(W, H); let t, top, bot, r = 0, arch = 0;
+  if (k === 0) { t = clamp(M * .055, 18, 62); top = t; bot = t * 1.75; }
+  else if (k === 1) { t = clamp(M * .022, 8, 22); top = t; bot = t * 1.4; }
+  else if (k === 2) { t = clamp(M * .07, 22, 72); top = t * 1.1; bot = t * 1.5; r = M * .085; }
+  else if (k === 3) { t = clamp(M * .04, 14, 42); top = t; bot = t * 1.35; }
+  else { t = clamp(M * .016, 6, 16); top = t; bot = t; }
+  const op = { x: t, y: top, w: W - t * 2, h: H - top - bot };
+  if (k === 3) arch = Math.min(op.w / 2, op.h * .3);
+  return { k, t, top, bot, r, arch, op, W, H, M };
+}
+function rrPath(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r); c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r); c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r); c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r); c.closePath(); }
+function openingPath(c, g) {
+  const { x, y, w, h } = g.op;
+  if (g.arch) { const a = g.arch; c.moveTo(x, y + h); c.lineTo(x, y + a); c.ellipse(x + w / 2, y + a, w / 2, a, 0, Math.PI, 2 * Math.PI); c.lineTo(x + w, y + h); c.closePath(); }
+  else if (g.r) rrPath(c, x, y, w, h, g.r);
+  else c.rect(x, y, w, h);
+}
+function drawFrame(c, g) {
+  const { W, H, M, op, k, t } = g, R = mulberry32(400 + k), [m0, m1] = FRAME_MAT[k];
+  c.save();
+  c.beginPath(); c.rect(0, 0, W, H); openingPath(c, g); c.clip('evenodd');
+  const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, rgba(m1)); gr.addColorStop(.5, rgba(m0)); gr.addColorStop(1, rgba(m1)); c.fillStyle = gr; c.fillRect(0, 0, W, H);
+  const gx = c.createLinearGradient(0, 0, W, 0); gx.addColorStop(0, 'rgba(0,0,0,.3)'); gx.addColorStop(.1, 'rgba(0,0,0,0)'); gx.addColorStop(.9, 'rgba(0,0,0,0)'); gx.addColorStop(1, 'rgba(0,0,0,.34)'); c.fillStyle = gx; c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'lighter'; glow(c, W * .06, H * 1.04, M * .95, WARM, .06); c.globalCompositeOperation = 'source-over';
+  if (k === 0) { // wood grain + mitred corners
+    c.lineWidth = 1;
+    for (let i = 0; i < 240; i++) {
+      const a = .03 + R() * .06, side = R(); c.strokeStyle = R() < .55 ? `rgba(0,0,0,${a * 1.7})` : `rgba(233,198,160,${a * .45})`; c.beginPath();
+      if (side < .5) { const x = side < .25 ? R() * t : W - R() * t; c.moveTo(x, 0); c.bezierCurveTo(x + (R() - .5) * 6, H * .3, x + (R() - .5) * 6, H * .7, x + (R() - .5) * 4, H); }
+      else { const y = side < .75 ? R() * g.top : H - R() * g.bot; c.moveTo(0, y); c.bezierCurveTo(W * .3, y + (R() - .5) * 5, W * .7, y + (R() - .5) * 5, W, y + (R() - .5) * 3); }
+      c.stroke();
+    }
+    c.strokeStyle = 'rgba(0,0,0,.4)'; c.lineWidth = 1.5; c.beginPath();
+    c.moveTo(0, 0); c.lineTo(op.x, op.y); c.moveTo(W, 0); c.lineTo(op.x + op.w, op.y); c.moveTo(0, H); c.lineTo(op.x, op.y + op.h); c.moveTo(W, H); c.lineTo(op.x + op.w, op.y + op.h); c.stroke();
+  }
+  if (k === 1) { // brushed aluminium + latch
+    for (let i = 0; i < 110; i++) { c.fillStyle = `rgba(232,239,243,${.012 + R() * .03})`; c.fillRect(0, R() * H, W, 1); }
+    const lx = op.x + op.w + t * .22, ly = op.y + op.h * .52; c.fillStyle = 'rgba(16,21,27,.92)'; c.fillRect(lx, ly - t * 1.7, t * .56, t * 3.4); c.fillStyle = 'rgba(232,239,243,.14)'; c.fillRect(lx, ly - t * 1.7, 1, t * 3.4);
+  }
+  if (k === 2) { // painted steel panel, rivets, window latches
+    const ri = Math.max(1.3, t * .045), m = t * .42;
+    const dots = (x0, y0, x1, y1) => { const n = Math.max(2, Math.round(Math.hypot(x1 - x0, y1 - y0) / (t * 1.15))); for (let i = 0; i <= n; i++) { const x = lerp(x0, x1, i / n), y = lerp(y0, y1, i / n); c.fillStyle = 'rgba(0,0,0,.42)'; c.beginPath(); c.arc(x + .7, y + .9, ri, 0, 7); c.fill(); c.fillStyle = 'rgba(200,214,222,.17)'; c.beginPath(); c.arc(x, y, ri, 0, 7); c.fill(); } };
+    dots(m, m, W - m, m); dots(m, H - m, W - m, H - m); dots(m, m, m, H - m); dots(W - m, m, W - m, H - m);
+    for (const fx of [.28, .72]) { const x = op.x + op.w * fx, y = op.y + op.h + g.bot * .42; c.fillStyle = 'rgba(8,12,14,.88)'; c.beginPath(); rrPath(c, x - t * .55, y - t * .15, t * 1.1, t * .3, t * .15); c.fill(); c.fillStyle = 'rgba(220,230,236,.16)'; c.fillRect(x - t * .4, y - t * .15, t * .8, 1); }
+  }
+  c.restore();
+  c.save(); c.beginPath(); openingPath(c, g); c.lineWidth = Math.max(2, t * .14); c.strokeStyle = 'rgba(3,6,10,.72)'; c.stroke(); c.restore();
+  c.save(); c.translate(0, Math.max(1, t * .07)); c.beginPath(); openingPath(c, g); c.lineWidth = 1; c.strokeStyle = 'rgba(232,239,243,.07)'; c.stroke(); c.restore();
+  const bar = (x, y, w, h) => { const b = c.createLinearGradient(x, y, x, y + h); b.addColorStop(0, rgba(m0)); b.addColorStop(1, rgba(m1)); c.fillStyle = b; c.fillRect(x, y, w, h); c.fillStyle = 'rgba(3,6,10,.45)'; c.fillRect(x, y + h, w, Math.max(1, h * .14)); c.fillStyle = 'rgba(232,239,243,.06)'; c.fillRect(x, y, w, 1); };
+  if (k === 1) bar(op.x, op.y + op.h * .12, op.w, t * .8);
+  if (k === 3) {
+    const a = g.arch, cx = op.x + op.w / 2, by = op.y + a, bw = Math.max(3, t * .3);
+    c.save(); c.beginPath(); openingPath(c, g); c.clip(); c.strokeStyle = rgba(m0); c.lineWidth = bw;
+    for (const an of [.2, .4, .6, .8]) { c.beginPath(); c.moveTo(cx, by); c.lineTo(cx - Math.cos(an * Math.PI) * op.w, by - Math.sin(an * Math.PI) * a * 2.2); c.stroke(); }
+    c.restore(); bar(op.x, by - bw / 2, op.w, bw);
+  }
+  // depth: the frame's shadow on the glass
+  c.save(); c.beginPath(); openingPath(c, g); c.clip(); c.shadowColor = 'rgba(2,5,9,.75)'; c.shadowBlur = Math.max(10, t * .9); c.lineWidth = Math.max(6, t * .5); c.strokeStyle = 'rgba(2,5,9,.5)'; c.beginPath(); openingPath(c, g); c.stroke(); c.restore();
+}
+
+/* ---------------- images for windows ---------------- */
+const IMG_FONT = '"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+function spaced(c, text, x, y, sp) { if ('letterSpacing' in c) { c.letterSpacing = sp + 'px'; c.fillText(text, x + sp / 2, y); c.letterSpacing = '0px'; } else c.fillText(text, x, y); }
+// 1080×1920 Instagram story: the window and its winter, with room left for the link sticker
+function renderStory(w) {
+  const W = 1080, H = 1920, g = frameGeom(w.frame, W, H), { canvas, c } = renderStill(w.scene, W, H, null);
+  drawFrame(c, g);
+  c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.shadowColor = 'rgba(8,16,26,.55)'; c.shadowBlur = 26;
+  c.fillStyle = 'rgba(232,239,243,.86)'; c.font = `200 34px ${IMG_FONT}`; spaced(c, 'HAAH', W / 2, g.top + 150, 20);
+  c.fillStyle = 'rgba(232,239,243,.96)'; c.font = `300 66px ${IMG_FONT}`; c.fillText('내 창문에', W / 2, 560); c.fillText('너의 입김을 남겨줘.', W / 2, 654);
+  c.fillStyle = 'rgba(186,201,212,.92)'; c.font = `300 31px ${IMG_FONT}`; c.fillText('글씨도, 그림도, 아무 말도 좋아.', W / 2, 760);
+  c.fillStyle = 'rgba(186,201,212,.72)'; c.font = `300 25px ${IMG_FONT}`; spaced(c, winLabel(w), W / 2, 846, 3);
+  // ~1000–1500px stays empty on purpose: space for Instagram's link sticker
+  if (w.mode === 'secret' && w.revealAt) {
+    c.fillStyle = 'rgba(232,239,243,.88)'; c.font = `300 30px ${IMG_FONT}`; c.fillText(`${fmtWhen(w.revealAt)}, 이 창문이 열려요`, W / 2, 1626);
+    c.fillStyle = 'rgba(186,201,212,.78)'; c.font = `300 25px ${IMG_FONT}`; c.fillText(`지금까지 ${w.count | 0}개의 온기가 모였어요`, W / 2, 1680);
+  }
+  c.fillStyle = 'rgba(186,201,212,.5)'; c.font = `300 21px ${IMG_FONT}`; c.fillText('A little warmth for someone.', W / 2, H - g.bot - 64);
+  c.shadowBlur = 0; return canvas;
+}
+// 1080×1350 keepsake of one pane of a window, with every warmth wiped into the fog
+function renderWindowImage(w, page) {
+  const W = 1080, H = 1350, g = frameGeom(w.frame, W, H), R = paneRect(g, g.top + 150, g.bot + 120), items = (w.items || []).filter(m => m.page === page);
+  const { canvas, c } = renderStill(w.scene, W, H, mx => paintItems(mx, items, R, 1));
+  drawFrame(c, g);
+  c.textAlign = 'center'; c.shadowColor = 'rgba(8,16,26,.55)'; c.shadowBlur = 20;
+  c.fillStyle = 'rgba(232,239,243,.84)'; c.font = `200 28px ${IMG_FONT}`; spaced(c, 'HAAH', W / 2, g.top + 74, 16);
+  c.fillStyle = 'rgba(186,201,212,.8)'; c.font = `300 22px ${IMG_FONT}`; spaced(c, winLabel(w), W / 2, g.top + 116, 2);
+  c.fillStyle = 'rgba(186,201,212,.6)'; c.font = `300 19px ${IMG_FONT}`; c.fillText(`${items.length}개의 온기${w.pages > 1 ? ` · ${page + 1} / ${w.pages}번째 창` : ''}`, W / 2, H - g.bot - 44);
+  c.shadowBlur = 0; return canvas;
+}
+
 /* =====================================================================
    APP
    ===================================================================== */
@@ -979,11 +1207,12 @@ const ICON = {
 const WIDTHS = [{ w: .016, label: '가늘게', r: 2.2 }, { w: .027, label: '보통', r: 3.6 }, { w: .042, label: '굵게', r: 5.4 }];
 
 const App = {
-  state: 'boot', scene: 0, strokes: [], widthIdx: 1, letter: null, link: null,
+  state: 'boot', scene: 0, strokes: [], widthIdx: 1, letter: null, link: null, mode: 'letter', win: null, page: 0, wframe: -1, shift: 0, warmB: 0,
   zoom: 1, zoomFrom: 1, zoomTo: 1, zoomT: 1, cam: [0, 0],
   holdI: 0, holding: false, timers: { evap: 0, fade: 0, sample: 0, cond: 0 },
   init() {
-    this.canvas = $('#glass');
+    this.canvas = $('#glass'); Auth.load();
+    addEventListener('storage', e => { if (e.key === Auth.K) Auth.load(); });
     this.back = new Backdrop(); this.glass = new Glass(); this.drops = new Droplets(this.glass); this.sound = new Sound(); this.mic = new MicBreath();
     try { this.r = new GLRenderer(this.canvas); } catch (e) { console.warn('[HAAH] WebGL2 unavailable — canvas fallback', e); this.r = new CanvasRenderer(this.canvas); }
     this.outScale = 1; this.ft = []; this.resize();
@@ -999,11 +1228,16 @@ const App = {
     const px = W * H, cap = (LOW_END ? 1.3e6 : 2.6e6) * this.outScale, sc = Math.min(DPR, Math.sqrt(cap / px));
     this.r.resize(Math.round(W * sc), Math.round(H * sc));
     this.back.resize(W, H); this.glass.resize(W, H);
-    this.redrawTrace();
+    this.redrawTrace(); this.drawFrameLayer(); if (this.capItem) this.showCap(this.capItem);
   },
   async route() {
-    const h = location.hash;
+    const h = location.hash; let m;
+    if (/[#&](access_token|error_description)=/.test(h)) return this.authReturn(h);
+    if ((m = h.match(/^#\/w\/([A-Za-z0-9_-]{22})$/))) return this.openWindow(m[1]);
+    if (h === '#/make') return this.toMake();
+    if (h === '#/me') return this.toMine();
     if (h.startsWith('#/l/') || h.startsWith('#d=')) {
+      this.leaveScene(); this.winMode(false);
       this.setState('loading'); this.msg('창가에 다가가는 중…', false);
       try { const L = await Store.load(h); if (!L || !L.strokes.length) throw new Error('empty'); this.startReceive(L); }
       catch (e) {
@@ -1017,15 +1251,18 @@ const App = {
   setState(s) { this.state = s; document.body.dataset.state = s; },
   show(id) { $$('.screen').forEach(e => e.classList.toggle('on', e.id === id)); },
   docks(id) { $$('.dock').forEach(e => e.classList.toggle('on', e.id === id)); },
-  msg(html, btn) { $('#msgText').innerHTML = html; $('#msgBtn').style.display = btn ? '' : 'none'; this.show('s-msg'); },
+  msg(html, btn, label, action) { $('#msgText').innerHTML = html; const b = $('#msgBtn'); b.style.display = btn ? '' : 'none'; b.textContent = label || '새로운 편지 쓰기'; this.msgAction = action || null; this.show('s-msg'); },
   zoomTo_(z, dur = 1.8) { this.zoomFrom = this.zoom; this.zoomTo = z; this.zoomT = 0; this.zoomDur = reduceMotion ? .01 : dur; },
   toLanding() {
+    this.leaveScene(); this.winMode(false); this.mode = 'letter';
+    $('#mineBtn').hidden = !(Store.server && (Mine.all().length || Auth.signedIn));
     this.setState('landing'); this.show('s-landing'); this.docks(null); $('#frame').classList.remove('away');
     this.glass.reset(); this.drops.clear(); this.strokes = []; this.letter = null; this.zoom = 1; this.zoomTo_(1, .01);
     this.back.setScene(0, true); this.scene = 0; this.sound.setScene(SCENES[0].sound);
     this.puffT = 1.2; const lg = $('#logo'); lg.classList.remove('breathe'); void lg.offsetWidth; lg.classList.add('breathe');
   },
   toSelect() {
+    this.leaveScene(); this.winMode(false); this.mode = 'letter';
     this.setState('select'); this.show('s-select'); this.docks(null); $('#frame').classList.add('away');
     this.zoomTo_(1.07, 2); this.buildFilm(); this.pickScene(this.scene, false);
   },
@@ -1034,13 +1271,13 @@ const App = {
     $$('.fr').forEach((f, k) => f.classList.toggle('on', k === i));
     const s = SCENES[i]; $('#caption').innerHTML = `<b>${String(i + 1).padStart(2, '0')}</b>${s.name}<i>${s.en}</i>`;
   },
-  buildFilm() {
-    const film = $('#film'); if (film.children.length) return;
+  buildFilm(film = $('#film'), onPick = i => this.pickScene(i)) {
+    if (film.children.length) return;
     SCENES.forEach((s, i) => {
       const b = document.createElement('button'); b.className = 'fr p'; b.setAttribute('aria-label', s.name);
       const d = buildScene(i, 192, 128); const c = d.canvas; if (s.dyn) s.dyn(c.getContext('2d'), 192, 128, 2, d.st, d.N);
       b.appendChild(c); const sp = document.createElement('span'); sp.textContent = String(i + 1).padStart(2, '0'); b.appendChild(sp);
-      b.addEventListener('click', () => this.pickScene(i)); film.appendChild(b);
+      b.addEventListener('click', () => onPick(i)); film.appendChild(b);
     });
   },
   toBreathe() {
@@ -1049,8 +1286,9 @@ const App = {
     this.hint('유리창에 입김을 불어보세요.', '버튼을 길게 누르거나, 마이크에 대고 \'하—\' 하고 불어보세요.');
   },
   toWrite() {
-    this.setState('write'); this.docks('dockWrite');
-    this.hint('지금 떠오르는 마음을 남겨보세요.', '손가락이나 마우스로 김을 닦아내듯 써 보세요.');
+    this.setState('write'); this.docks('dockWrite'); $('#guide').textContent = ''; $('#cd').textContent = '';
+    if (this.mode === 'visit') this.hint('글씨도, 그림도, 아무 말도 좋아요.', '손가락이나 마우스로 김을 닦아내듯 남겨보세요.');
+    else this.hint('지금 떠오르는 마음을 남겨보세요.', '손가락이나 마우스로 김을 닦아내듯 써 보세요.');
     this.updateTools();
   },
   toWrap() {
@@ -1070,7 +1308,8 @@ const App = {
     this.toShare(res);
   },
   toShare(res) {
-    this.setState('share'); this.show('s-share'); this.docks(null);
+    this.setState('share'); this.show('s-share'); this.docks(null); this.shareKind = 'letter'; this.shareButtons();
+    $('#shTitle').textContent = '당신의 마음이 준비되었어요.'; $('#shSub').innerHTML = '상대방이 입김을 불면<br>당신이 남긴 마음이 나타날 거예요.';
     this.link = res.url; $('#linkText').textContent = res.url || '';
     const notes = [];
     if (res.mode === 'embedded') notes.push(res.fellBack ? '서버 저장에 실패해, 편지 내용을 링크 안에 담았어요. 이 링크만으로도 다른 기기에서 열려요.' : '편지 내용이 링크 안에 담겨 있어 서버 없이도 다른 기기에서 열려요. 링크가 길어 일부 메신저에서는 잘릴 수 있어요.');
@@ -1080,6 +1319,7 @@ const App = {
     this.zoomTo_(1.04, 2);
   },
   startReceive(L) {
+    this.leaveScene(); this.winMode(false); this.mode = 'letter';
     this.letter = L; this.scene = L.scene; this.back.setScene(L.scene, true); this.sound.setScene(SCENES[L.scene].sound);
     this.glass.reset(); this.drops.clear(); this.strokes = [];
     this.setState('receive'); this.show('s-glass'); this.docks('dockRecv'); this.revealed = false; this.revealT = 0; this.afterReveal = 0;
@@ -1109,6 +1349,13 @@ const App = {
       const s = g.s, T = { k: this.recvT.k * s, ox: this.recvT.ox * s, oy: this.recvT.oy * s };
       g.traceX.globalAlpha = 1; this.letter.strokes.forEach((st, i) => paintStroke(g.traceX, T, st, i));
       g.traceX.globalCompositeOperation = 'destination-in'; g.traceX.fillStyle = 'rgba(0,0,0,.9)'; g.traceX.fillRect(0, 0, g.trace.width, g.trace.height); g.traceX.globalCompositeOperation = 'source-over';
+    } else if (this.state === 'own' && this.win && this.win.items) {
+      paintItems(g.traceX, this.paneItems(), this.pane(), g.s);
+      g.traceX.globalCompositeOperation = 'destination-in'; g.traceX.fillStyle = 'rgba(0,0,0,.9)'; g.traceX.fillRect(0, 0, g.trace.width, g.trace.height); g.traceX.globalCompositeOperation = 'source-over';
+    } else if (this.place) { // resized mid-flight: land the warmth right away
+      const P = this.place; this.place = null; this.afterPlace(P);
+    } else if ((this.state === 'vsaving' || this.state === 'vleft') && this.lastPlace) {
+      const P = this.lastPlace; paintItems(g.traceX, [P.mine].concat(P.others), this.pane(), g.s);
     } else {
       const T = this.composeT(); this.strokes.forEach((st, i) => paintStroke(g.traceX, T, st, i));
     }
@@ -1150,7 +1397,13 @@ const App = {
     };
     cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
     // no scroll / zoom / callout while writing
-    document.addEventListener('touchmove', e => { if (!e.target.closest('.strip,textarea,input')) e.preventDefault(); }, { passive: false });
+    document.addEventListener('touchmove', e => { if (!e.target.closest('.strip,textarea,input,.sheet-in,#mineList')) e.preventDefault(); }, { passive: false });
+    // owner: tap a warmth on the glass to see who left it (and remove / report it)
+    cv.addEventListener('click', e => {
+      if (this.state !== 'own' || !this.win || !this.win.items || this.pan) return;
+      const R = this.pane(), hit = this.paneItems().slice().reverse().find(m => { const r = itemT(m, R).rect; return e.clientX >= r[0] - 6 && e.clientX <= r[0] + r[2] + 6 && e.clientY >= r[1] - 6 && e.clientY <= r[1] + r[3] + 6; });
+      hit && hit !== this.capItem ? this.showCap(hit) : this.hideCap();
+    });
     document.addEventListener('gesturestart', e => e.preventDefault());
     document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
     document.addEventListener('dblclick', e => e.preventDefault());
@@ -1169,18 +1422,22 @@ const App = {
     $('#undoBtn').addEventListener('click', () => this.undo());
     $('#clearBtn').addEventListener('click', () => this.clearAll());
     $('#widthBtn').addEventListener('click', () => { this.widthIdx = (this.widthIdx + 1) % WIDTHS.length; const W = WIDTHS[this.widthIdx]; $('#widthDot').setAttribute('r', W.r); $('#widthLbl').textContent = W.label; });
-    $('#doneBtn').addEventListener('click', () => this.toWrap());
+    $('#doneBtn').addEventListener('click', () => this.mode === 'visit' ? this.toLeave() : this.toWrap());
     $('#backBtn').addEventListener('click', () => { this.setState('write'); this.show('s-glass'); this.docks('dockWrite'); });
     $('#wrapForm').addEventListener('submit', e => { e.preventDefault(); document.activeElement && document.activeElement.blur(); this.hideLetter(); });
     for (const [i, c, n] of [['#fTo', '#cTo', 20], ['#fFrom', '#cFrom', 20], ['#fMsg', '#cMsg', 120]]) $(i).addEventListener('input', () => $(c).textContent = `${$(i).value.length}/${n}`);
     $('#copyBtn').addEventListener('click', async () => { try { await navigator.clipboard.writeText(this.link); this.toast('링크를 복사했어요'); } catch (e) { const t = document.createElement('textarea'); t.value = this.link; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); this.toast(ok ? '링크를 복사했어요' : '복사하지 못했어요. 링크를 길게 눌러 복사해 주세요'); } });
-    $('#nativeShareBtn').addEventListener('click', async () => { try { await navigator.share({ title: 'HAAH', text: '누군가 당신에게 온기를 남겼어요. 유리창에 입김을 불어보세요.', url: this.link }); } catch (e) { } });
+    $('#nativeShareBtn').addEventListener('click', async () => { try { await navigator.share({ title: 'HAAH', text: this.shareKind === 'window' ? '내 창문에 너의 입김을 남겨줘. 글씨도, 그림도, 아무 말도 좋아.' : '누군가 당신에게 온기를 남겼어요. 유리창에 입김을 불어보세요.', url: this.link }); } catch (e) { } });
     $('#qrBtn').addEventListener('click', () => this.showQR());
     $('#qrClose').addEventListener('click', () => $('#qr').classList.remove('on'));
+    $('#storyBtn').addEventListener('click', () => this.saveStory());
+    $('#toWinBtn').addEventListener('click', () => this.win && this.go('#/w/' + this.win.id));
+    $('#shareLogin').addEventListener('click', () => this.openLogin({ why: 'device' }));
     $('#saveImgBtn').addEventListener('click', async () => { this.toast('이미지를 만들고 있어요'); await new Promise(r => setTimeout(r, 30)); await saveCanvas(renderKeepsake(this.letter), 'haah-letter.png'); });
     $('#keepBtn').addEventListener('click', async () => { this.toast('편지를 이미지로 간직할게요'); await new Promise(r => setTimeout(r, 30)); await saveCanvas(renderKeepsake(this.letter), 'haah-letter.png'); });
-    const fresh = () => { this.ownHash = true; history.replaceState(null, '', Store.base()); $('#fTo').value = $('#fFrom').value = $('#fMsg').value = ''; ['#cTo', '#cFrom'].forEach(s => $(s).textContent = '0/20'); $('#cMsg').textContent = '0/120'; this.glass.reset(); this.drops.clear(); this.strokes = []; this.letter = null; this.toSelect(); };
-    $('#newBtn').addEventListener('click', fresh); $('#replyBtn').addEventListener('click', fresh); $('#msgBtn').addEventListener('click', fresh);
+    const fresh = () => { this.ownHash = true; history.replaceState(null, '', Store.base()); this.mode = 'letter'; $('#fTo').value = $('#fFrom').value = $('#fMsg').value = ''; ['#cTo', '#cFrom'].forEach(s => $(s).textContent = '0/20'); $('#cMsg').textContent = '0/120'; this.glass.reset(); this.drops.clear(); this.strokes = []; this.letter = null; this.toSelect(); };
+    $('#newBtn').addEventListener('click', fresh); $('#replyBtn').addEventListener('click', fresh); $('#msgBtn').addEventListener('click', () => this.msgAction ? this.msgAction() : fresh());
+    this.bindWindowUI();
     // hold-to-breathe buttons
     $$('.hold').forEach(b => {
       b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (er) { } this.holding = true; b.classList.add('on'); this.sound.on && this.sound.ensure(); });
@@ -1226,7 +1483,7 @@ const App = {
       cv.style.display = ''; note.textContent = '휴대폰 카메라로 비추면 편지가 열려요.';
     } catch (e) { note.textContent = 'QR코드를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'; }
   },
-  canBreathe() { return ['breathe', 'write', 'receive'].includes(this.state); },
+  canBreathe() { return ['breathe', 'write', 'receive', 'own'].includes(this.state) && !this.sheetOpen; },
   /* ---------- frame loop ---------- */
   frame(now) {
     requestAnimationFrame(t => this.frame(t));
@@ -1237,6 +1494,7 @@ const App = {
     // camera
     if (this.zoomT < 1) { this.zoomT = Math.min(1, this.zoomT + dt / this.zoomDur); this.zoom = lerp(this.zoomFrom, this.zoomTo, easeInOut(this.zoomT)); }
     this.cam[0] = reduceMotion ? 0 : Math.sin(t * .11) * .003; this.cam[1] = reduceMotion ? 0 : Math.cos(t * .08) * .002;
+    this.stepWindow(dt); this.cam[0] -= this.shift * .62 / this.zoom;
     // breath input
     this.holdI += ((this.holding && this.canBreathe() ? .85 : 0) - this.holdI) * Math.min(1, dt * (this.holding ? 3.5 : 6));
     const micI = this.mic.update(dt);
@@ -1252,14 +1510,14 @@ const App = {
     } else if (st === 'select') {
       this.timers.evap += dt; if (this.timers.evap > .25) { this.timers.evap = 0; g.evaporate(.08); }
     } else if (I > .01 && this.canBreathe()) {
-      const recv = st === 'receive';
-      g.breathe(I, dt, this.W / 2, recv ? this.H * .45 : this.H * .5, recv ? 1.1 : 1, st === 'write');
+      const recv = st === 'receive' || st === 'own', P = st === 'own' ? this.pane() : null;
+      g.breathe(I, dt, this.W / 2, P ? P.y + P.side * .5 : recv ? this.H * .45 : this.H * .5, P ? 1.25 : recv ? 1.1 : 1, st === 'write');
       if (recv && this.revealed) this.afterReveal = 0;
       if (!recv) $('#hint').classList.toggle('dim', st === 'write');
     }
     if (st === 'breathe' && I < .01) { this.timers.evap += dt; if (this.timers.evap > .5) { this.timers.evap = 0; g.evaporate(.03); } }
     if (st === 'write') { this.timers.fade += dt; if (this.timers.fade > 1.2) { this.timers.fade = 0; g.refog(.012); } }
-    if (st === 'receive' && this.revealed && I < .01) { this.afterReveal += dt; if (this.afterReveal > 8) { this.timers.evap += dt; if (this.timers.evap > .6) { this.timers.evap = 0; g.evaporate(.03); } } }
+    if ((st === 'receive' || st === 'own') && this.revealed && I < .01) { this.afterReveal += dt; if (this.afterReveal > 8) { this.timers.evap += dt; if (this.timers.evap > .6) { this.timers.evap = 0; g.evaporate(.03); } } }
     if (st === 'hiding') {
       this.hideT += dt; const T = this.hideT;
       if (T > .6 && T < 3.4) g.refog(.05);
@@ -1276,9 +1534,14 @@ const App = {
         if (g.avg(x0, y0, x1, y1) > .55) { this.revealT += .25; if (this.revealT > .9) this.onRevealed(); }
         if (g.avg(.3, .3, .7, .7) > .15) $('#hint').classList.add('dim');
       }
-      if (st === 'receive' && this.revealed && g.avg(0, 0, 1, 1) < .05) $('#hint').classList.remove('dim');
+      if ((st === 'receive' || st === 'own') && this.revealed && g.avg(0, 0, 1, 1) < .05) { $('#hint').classList.remove('dim'); if (st === 'own') this.revealed = false; }
+      if (st === 'own') {
+        const P = this.pane(), d = g.avg(P.x / this.W, P.y / this.H, (P.x + P.side) / this.W, (P.y + P.side) / this.H);
+        if (d > .15) $('#hint').classList.add('dim');
+        if (d > .45) this.revealed = true;
+      }
       // condensation droplets in thick fog + evaporation of droplets where fog vanished
-      if (['write', 'receive'].includes(st)) {
+      if (['write', 'receive', 'own', 'vleft'].includes(st)) {
         for (let k = 0; k < 2; k++) { const x = Math.random() * this.W, y = Math.random() * this.H; if (g.densityAt(x, y) > .7 && this.drops.beads.filter(b => b.kind === 'cond').length < 140) this.drops.addBead(x * g.s, y * g.s, g.s * this.M * (.0028 + Math.random() * .0055), -1, 'cond'); }
         for (const b of this.drops.beads) if (b.kind === 'cond' && !b.dying && g.densityAt(b.x / g.s, b.y / g.s) < .25) b.dying = true;
       }
@@ -1287,54 +1550,492 @@ const App = {
     const up = { fog: g.dirty.fog, clr: g.composeClr(), drop: this.drops.renderNormals() }; g.dirty.fog = false;
     this.back.update(t, dt);
     const sc = SCENES[this.back.idx];
-    this.r.render({ bg: this.back.canvas, glass: g, drops: this.drops, up, t, zoom: this.zoom, cam: this.cam, warm: sc.warm, fogBase: sc.fogBase });
+    this.r.render({ bg: this.back.canvas, glass: g, drops: this.drops, up, t, zoom: this.zoom, cam: this.cam, warm: sc.warm + this.warmB, fogBase: sc.fogBase, shift: this.shift });
   }
 };
+
+/* =====================================================================
+   APP — shared windows
+   ===================================================================== */
+const SVG = d => `<svg class="i" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+const MI = {
+  share: 'M10.2 13.8a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M13.8 10.2a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  story: 'M8 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 19V5A1.5 1.5 0 0 1 8 3.5zM10.5 17h3',
+  image: 'M12 4.5v10M8 10.8l4 3.9 4-3.9M5.5 19h13', edit: 'M5 19h4l9.5-9.5a2.1 2.1 0 0 0-3-3L6 16v3zM13.5 8.5l2 2',
+  list: 'M8 7h11M8 12h11M8 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01', pause: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM9 9l6 6',
+  key: 'M14.5 4.5a5 5 0 1 1-4.3 7.5L4.5 17.7V20h2.3v-1.6h1.6v-1.6l1.8-1.8a5 5 0 0 1 4.3-10.5zM16.5 8.3h.01',
+  windows: 'M5 4.5h14v15H5zM5 12h14M12 4.5v15', trash: 'M5.5 7h13M9.5 7V5h5v2M7 7l.8 12h8.4L17 7'
+};
+Object.assign(App, {
+  /* ---------- plumbing ---------- */
+  go(h) { if (location.hash === h) this.route(); else location.hash = h; },
+  leaveScene() {
+    this.stopWinTimers(); this.hideCap(); this.closeSheet(); this.place = this.spread = this.pan = this.lastPlace = null;
+    this.shift = 0; $('#wframe').style.transform = ''; document.body.classList.remove('pages'); $('#recvLetter').classList.remove('on');
+    this.glass.fogGain = 1; this.glass.dropGain = 1;
+  },
+  winMode(on) {
+    document.body.classList.toggle('win', on);
+    if (!on) { document.body.classList.remove('pages'); this.stopWinTimers(); $('#winHead').classList.remove('has'); $('#guide').textContent = ''; $('#cd').textContent = ''; this.hideCap(); }
+  },
+  stopWinTimers() { clearInterval(this.cdIV); clearInterval(this.pollIV); this.cdIV = this.pollIV = null; },
+  setFrame(k) { this.wframe = k; this.drawFrameLayer(); },
+  drawFrameLayer() {
+    const cv = $('#wframe'); if (!cv) return; const d = Math.min(DPR, 2), W = this.W, H = this.H;
+    if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+    const c = cv.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height);
+    if (this.wframe < 0) return; c.setTransform(d, 0, 0, d, 0, 0); drawFrame(c, frameGeom(this.wframe, W, H)); c.setTransform(1, 0, 0, 1, 0, 0);
+  },
+  pane() { const sm = this.H < 640; return paneRect(frameGeom(this.wframe < 0 ? 4 : this.wframe, this.W, this.H), sm ? 92 : 118, sm ? 128 : 150); },
+  paneItems() { return ((this.win && this.win.items) || []).filter(m => m.page === this.page); },
+  needServer() {
+    if (Store.server) return true;
+    this.leaveScene(); this.winMode(false); this.setState('msg'); this.docks(null);
+    this.msg('창문 기능은 데이터베이스 연결이 필요해요.<br>아직 이 사이트에는 서버가 연결되어 있지 않아요.', true, '입김 편지 보내기', () => { this.ownHash = true; history.replaceState(null, '', Store.base()); this.toSelect(); });
+    return false;
+  },
+  shareButtons() {
+    const win = this.shareKind === 'window';
+    $('#storyBtn').style.display = win ? '' : 'none'; $('#toWinBtn').style.display = win ? '' : 'none';
+    $('#saveImgBtn').style.display = win ? 'none' : ''; $('#newBtn').style.display = win ? 'none' : '';
+    $('#shareLogin').hidden = !win || Auth.signedIn;
+  },
+  async authReturn(h) {
+    const q = new URLSearchParams(h.replace(/^#/, ''));
+    const back = (() => { try { const r = sessionStorage.getItem('haah.return'); sessionStorage.removeItem('haah.return'); return r; } catch (e) { return null; } })() || '#/me';
+    this.ownHash = true; history.replaceState(null, '', Store.base() + back);
+    if (q.get('error_description')) { this.toast('로그인하지 못했어요. 링크가 만료되었을 수 있어요'); return this.route(); }
+    try { Auth.fromHash(h); await Auth.user(); const n = await Mine.claim(); this.toast(n ? `이 기기의 창문 ${n}개를 계정에 연결했어요` : '로그인했어요'); }
+    catch (e) { this.toast('로그인하지 못했어요'); }
+    this.route();
+  },
+
+  /* ---------- make / edit a window ---------- */
+  toMake(edit) {
+    if (!this.needServer()) return;
+    this.leaveScene();
+    const w = edit || null;
+    this.mk = { step: 1, edit: w, frame: w ? w.frame : 0, scene: w ? w.scene : 3, mode: 'open', preset: 'xmas' };
+    $('#fTitle').value = w ? w.title : ''; $('#fOwn').value = w ? w.nick : ''; $('#fGuide').value = w ? w.guide : '';
+    [['#fTitle', '#cTitle', 24], ['#fOwn', '#cOwn', 16], ['#fGuide', '#cGuide', 80]].forEach(([i, c, n]) => $(c).textContent = `${$(i).value.length}/${n}`);
+    this.setState('make'); this.show('s-make'); this.docks(null); $('#frame').classList.add('away'); this.winMode(true);
+    this.glass.reset(); this.drops.clear(); this.strokes = []; this.redrawTrace(); this.zoomTo_(1.06, 2);
+    this.buildFrameOpts(); this.buildFilm($('#film2'), i => this.mkScene(i));
+    this.mkFrame(this.mk.frame); this.mkScene(this.mk.scene, !!w); this.mkSetMode('open'); this.mkPreset('xmas'); this.mkStep(1);
+  },
+  mkStep(n) {
+    const total = this.mk.edit ? 2 : 3; this.mk.step = n;
+    $$('.mk-step').forEach(e => e.classList.toggle('on', +e.dataset.step === n));
+    const T = { 1: [this.mk.edit ? '창문을 다시 꾸며보세요.' : '창문을 골라보세요.', '창틀과 창밖의 겨울을 고르면 바로 보여요.'], 2: ['창문에 이름을 붙여주세요.', '모두 비워 두어도 괜찮아요.'], 3: ['창문을 어떻게 열어둘까요?', '비밀 창문은 정한 날이 오기 전까지 아무도 열어볼 수 없어요.'] }[n];
+    $('#mkTitle').textContent = T[0]; $('#mkSub').textContent = T[1]; $('#mkStepN').textContent = `${n} / ${total}`;
+    $('#mkBack').textContent = n === 1 ? '취소' : '이전'; $('#mkNext').textContent = n < total ? '다음' : this.mk.edit ? '저장하기' : '창문 만들기';
+  },
+  mkFrame(k) {
+    this.mk.frame = k; this.setFrame(k);
+    $$('.opt').forEach((o, i) => { o.classList.toggle('on', i === k); o.setAttribute('aria-checked', i === k); });
+    $('#frCaption').innerHTML = `<b>창틀</b>${esc(FRAMES[k].name)}`;
+  },
+  mkScene(i, fade = true) {
+    this.mk.scene = i; this.scene = i; this.back.setScene(i, fade); this.sound.setScene(SCENES[i].sound);
+    $$('#film2 .fr').forEach((f, k) => f.classList.toggle('on', k === i)); $('#caption2').innerHTML = `<b>풍경</b>${esc(SCENES[i].name)}`;
+  },
+  buildFrameOpts() {
+    const box = $('#frameOpts'); if (box.children.length) return;
+    FRAMES.forEach((f, i) => { const b = document.createElement('button'); b.className = 'opt p'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', f.name); b.innerHTML = `<div class="c">${SVG('').replace('<path d=""/>', f.icon)}</div><span>${f.short}</span>`; b.addEventListener('click', () => this.mkFrame(i)); box.appendChild(b); });
+  },
+  mkSetMode(m) { this.mk.mode = m; $$('.segb').forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-checked', b.dataset.mode === m); }); $('#secretOpts').classList.toggle('on', m === 'secret'); this.mkWhen(); },
+  mkPreset(p) { this.mk.preset = p; $$('.chip').forEach(c => c.classList.toggle('on', c.dataset.preset === p)); $('#bdayField').classList.toggle('on', p === 'birthday'); $('#customField').classList.toggle('on', p === 'custom'); this.mkWhen(); },
+  mkReveal() {
+    const p = this.mk.preset;
+    if (p === 'xmas') return nextDate(12, 25);
+    if (p === 'newyear') return nextDate(1, 1);
+    if (p === 'birthday') { const v = $('#fBday').value; if (!v) return null; const [, m, d] = v.split('-').map(Number); return m && d ? nextDate(m, d) : null; }
+    const v = $('#fCustom').value; if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d;
+  },
+  mkWhen() {
+    const t = $('#whenText'); if (this.mk.mode !== 'secret') { t.textContent = ''; return; }
+    const d = this.mkReveal();
+    t.textContent = !d ? (this.mk.preset === 'birthday' ? '생일을 알려주세요.' : '공개할 날짜와 시간을 골라주세요.') : d - Date.now() < 2 * 60e3 ? '조금 더 먼 미래의 날짜를 골라주세요.' : d - Date.now() > 399 * 864e5 ? '1년 안의 날짜를 골라주세요.' : `${fmtWhen(d, true)}, 창문이 열려요.`;
+  },
+  async mkSubmit() {
+    const mk = this.mk, title = cleanText($('#fTitle').value, 24), nick = cleanText($('#fOwn').value, 16), guide = cleanText($('#fGuide').value, 80), btn = $('#mkNext');
+    if (btn.disabled) return;
+    if (mk.edit) {
+      btn.disabled = true;
+      try { await Api.call('haah_window_update', { p_id: mk.edit.id, p_title: title, p_nickname: nick, p_frame: mk.frame, p_scene: mk.scene, p_guide: guide }); const m = Mine.get(mk.edit.id); if (m) Mine.add(Object.assign(m, { title })); this.toast('창문을 새로 꾸몄어요'); this.go('#/w/' + mk.edit.id); }
+      catch (e) { this.toast(errText(e)); } finally { btn.disabled = false; }
+      return;
+    }
+    let reveal = null;
+    if (mk.mode === 'secret') {
+      reveal = this.mkReveal();
+      if (!reveal || reveal - Date.now() < 2 * 60e3 || reveal - Date.now() > 399 * 864e5) { this.mkWhen(); this.toast('공개 날짜를 다시 확인해 주세요'); return; }
+    }
+    btn.disabled = true;
+    try { await Auth.ensure(); }
+    catch (e) { btn.disabled = false; this.openLogin({ why: 'create', after: () => this.mkSubmit() }); return; }
+    try {
+      const r = await Api.call('haah_window_create', { p_title: title, p_nickname: nick, p_frame: mk.frame, p_scene: mk.scene, p_guide: guide, p_mode: mk.mode, p_reveal_at: reveal ? reveal.toISOString() : null });
+      Mine.add({ id: r.id, key: r.key, title });
+      this.win = { id: r.id, title, nick, frame: mk.frame, scene: mk.scene, guide, mode: mk.mode, revealAt: reveal, count: 0, accepting: true, isOwner: true, items: mk.mode === 'open' ? [] : null, pages: 1 };
+      this.toWShare(this.win, true);
+    } catch (e) { this.toast(errText(e)); } finally { btn.disabled = false; }
+  },
+
+  /* ---------- share a window ---------- */
+  toWShare(w, fresh) {
+    this.leaveScene(); this.win = w; this.shareKind = 'window'; this.link = Store.base() + '#/w/' + w.id;
+    this.ownHash = location.hash !== '#/w/' + w.id; history.replaceState(null, '', '#/w/' + w.id); this.ownHash = false;
+    this.setState('share'); this.show('s-share'); this.docks(null); this.winMode(true); this.setFrame(w.frame); $('#winHead').classList.remove('has');
+    $('#shTitle').textContent = fresh ? '당신의 창문이 준비되었어요.' : '창문 링크를 보내보세요.';
+    $('#shSub').innerHTML = '링크를 받은 사람은 회원가입 없이<br>당신의 창문에 온기를 남길 수 있어요.' + (w.mode === 'secret' && w.revealAt ? `<br>${esc(fmtWhen(w.revealAt, true))}, 창문이 열려요.` : '');
+    $('#linkText').textContent = this.link;
+    const n = $('#shareNote'); n.textContent = location.protocol === 'file:' ? '지금은 내 컴퓨터의 파일로 열려 있어요. 웹에 배포해야 다른 사람이 이 링크를 열 수 있어요.' : !Auth.signedIn ? '지금은 이 기기에서만 창문을 관리할 수 있어요.' : '';
+    n.classList.toggle('warn', location.protocol === 'file:');
+    this.shareButtons(); $('#nativeShareBtn').style.display = navigator.share ? '' : 'none';
+    this.zoomTo_(1.04, 2);
+  },
+  async saveStory() {
+    if (!this.win) return; this.toast('스토리 이미지를 만들고 있어요'); await new Promise(r => setTimeout(r, 30));
+    await saveCanvas(renderStory(this.win), 'haah-window-story.png');
+  },
+
+  /* ---------- open a window (owner or visitor) ---------- */
+  async openWindow(id) {
+    if (!this.needServer()) return;
+    this.leaveScene(); this.setState('loading'); this.docks(null); this.msg('창가에 다가가는 중…', false);
+    let w;
+    try { w = parseWindow(await Api.call('haah_window_get', { p_id: id })); }
+    catch (e) {
+      this.winMode(false);
+      this.msg(e.code === 'notfound' ? '창문을 찾을 수 없어요.<br>링크가 정확한지, 창문이 지워지지 않았는지 확인해 주세요.' : '창문을 여는 중 문제가 생겼어요.<br>' + esc(errText(e)), true, '나도 창문 만들기', () => this.go('#/make'));
+      return;
+    }
+    this.win = w;
+    if (w.isOwner) { const m = Mine.get(w.id); if (m && m.title !== w.title) Mine.add(Object.assign(m, { title: w.title })); }
+    this.scene = w.scene; this.back.setScene(w.scene, true); this.sound.setScene(SCENES[w.scene].sound); this.setFrame(w.frame);
+    $('#frame').classList.add('away'); this.winMode(true);
+    $('#winHead').textContent = winLabel(w); $('#winHead').classList.add('has');
+    w.isOwner ? this.toOwn() : this.toVisit();
+  },
+
+  /* ---------- visitor ---------- */
+  toVisit() {
+    const w = this.win; this.mode = 'visit';
+    this.glass.reset(); this.drops.clear(); this.strokes = []; this.redrawTrace(); this.updateTools();
+    this.zoom = 1.02; this.zoomTo_(1.08, 2.4); $('#fNick').value = ''; $('#cNick').textContent = '0/12';
+    if (!w.accepting || (w.mode === 'secret' && w.revealed)) {
+      this.setState('msg'); this.docks(null);
+      this.msg(`${esc(winLabel(w))}<br><br>지금은 이 창문이 새 온기를 받지 않아요.<br>대신, 당신만의 창문을 만들어 보는 건 어때요?`, true, '나도 창문 만들기', () => this.go('#/make'));
+      return;
+    }
+    this.setState('breathe'); this.show('s-glass'); this.docks('dockBreath');
+    this.hint('누군가의 겨울 창문에 도착했어요.', '이곳에 당신의 온기를 남겨주세요.');
+    $('#guide').textContent = w.guide ? `“${w.guide}”${w.nick ? '  — ' + w.nick : ''}` : '';
+    $('#cd').textContent = w.mode === 'secret' ? `${fmtWhen(w.revealAt)}에 열리는 비밀 창문 · 지금까지 ${w.count}개의 온기` : w.count ? `지금까지 ${w.count}개의 온기가 머물렀어요` : '';
+  },
+  toLeave() {
+    if (!this.strokes.length) { this.toast('먼저 유리창에 온기를 남겨주세요'); return; }
+    this.setState('vconfirm'); this.show('s-leave'); this.docks(null);
+  },
+  async leaveWarmth() {
+    if (this.state !== 'vconfirm' || !this.strokes.length) return;
+    const strokes = this.strokes.map(s => ({ w: s.w, p: s.p.slice() })), bb = strokeBounds(strokes), drawing = b64u.enc(Codec.encode(strokes));
+    if (drawing.length > 48000) { this.toast('그림이 너무 복잡해요. 조금만 덜어내 주세요'); return; }
+    const btn = $('#leaveBtn'); btn.disabled = true;
+    this.setState('vsaving'); this.show('s-glass'); this.docks(null); this.hint('창문에 온기를 머무르게 하는 중…', '');
+    let r;
+    try { r = await Api.call('haah_warmth_add', { p_window: this.win.id, p_drawing: drawing, p_bw: bb.x1 - bb.x0, p_bh: bb.y1 - bb.y0, p_nickname: cleanText($('#fNick').value, 12), p_visitor: VISITOR }, false); }
+    catch (e) { btn.disabled = false; this.setState('vconfirm'); this.show('s-leave'); this.toast(errText(e)); return; }
+    btn.disabled = false;
+    const mine = { id: r.id, strokes, bb, bw: bb.x1 - bb.x0, bh: bb.y1 - bb.y0, page: r.page | 0, x: +r.x, y: +r.y, scale: +r.scale };
+    this.win.count = r.count | 0;
+    let others = [];
+    if (this.win.mode === 'open') { // secret windows never send other people's warmth
+      try { const w2 = parseWindow(await Api.call('haah_window_get', { p_id: this.win.id }, false)); others = (w2.items || []).filter(m => m.page === mine.page && m.id !== mine.id); } catch (e) { }
+    }
+    this.startPlace(mine, others);
+  },
+  startPlace(mine, others) {
+    const g = this.glass, R = this.pane(), from = this.composeT(), s = g.s, to = itemT(mine, R);
+    const snap = mk(g.trace.width, g.trace.height); snap.getContext('2d').drawImage(g.trace, 0, 0);
+    g.fadeX.clearRect(0, 0, g.fade.width, g.fade.height); this.drops.clear(); clearTimeout(this.hintTO); $('#hint').classList.add('dim');
+    this.place = { t: 0, snap, from, to: { k: to.k * s, ox: to.ox * s, oy: to.oy * s }, mine, others, R };
+    this.lastPlace = { mine, others };
+  },
+  afterPlace(P) {
+    const g = this.glass, s = g.s, R = this.pane();
+    g.traceX.setTransform(1, 0, 0, 1, 0, 0); g.traceX.clearRect(0, 0, g.trace.width, g.trace.height); paintItems(g.traceX, [P.mine], R, s);
+    if (P.others.length) {
+      paintItems(g.traceX, P.others, R, s);
+      const F = g.fadeX; F.fillStyle = '#fff'; F.fillRect(0, 0, g.fade.width, g.fade.height);
+      F.globalCompositeOperation = 'destination-out'; paintItems(F, [P.mine], R, s); F.globalCompositeOperation = 'source-over';
+      const T = itemT(P.mine, R); this.spread = { t: 0, x: (T.rect[0] + T.rect[2] / 2) * s, y: (T.rect[1] + T.rect[3] / 2) * s };
+    }
+    g.dirty.clr = true; this.setState('vleft'); this.vleftT = 0;
+    const w = this.win;
+    $('#leftNote').textContent = w.mode === 'secret' ? `비밀 창문이라 ${fmtWhen(w.revealAt)}이 오기 전까지는 창문 주인도 열어볼 수 없어요.` : `${w.nick || '창문 주인'}님이 입김을 불면 당신의 온기가 나타날 거예요.`;
+    setTimeout(() => { if (this.state === 'vleft') this.show('s-left'); }, P.others.length ? 2800 : 1600);
+  },
+
+  /* ---------- owner ---------- */
+  toOwn() {
+    const w = this.win; this.mode = 'own'; this.page = 0;
+    this.glass.reset(); this.drops.clear(); this.strokes = [];
+    this.setState('own'); this.show('s-glass'); this.docks('dockOwn'); this.zoom = 1.02; this.zoomTo_(1.08, 2.4);
+    this.revealed = false; this.afterReveal = 0; this.redrawTrace(); this.updatePager(); this.ownHints();
+    $('#menuBtn').classList.toggle('new', w.newCount > 0);
+    if (w.newCount && w.items) setTimeout(() => { if (this.win === w && this.state === 'own') this.toast(`새로운 온기 ${w.newCount}개가 도착했어요`); }, 1800);
+    setTimeout(() => { if (this.win === w) Api.call('haah_window_seen', { p_id: w.id }).catch(() => { }); }, 5000);
+    this.stopWinTimers();
+    if (w.mode === 'secret' && !w.revealed) { this.cdIV = setInterval(() => this.tickCountdown(), 1000); this.tickCountdown(); }
+    this.pollIV = setInterval(() => this.pollWindow(), 45000);
+  },
+  ownHints() {
+    const w = this.win; $('#guide').textContent = ''; $('#cd').textContent = '';
+    if (w.mode === 'secret' && !w.revealed) this.hint(w.count ? `당신의 창문에 ${w.count}개의 온기가 모였어요.` : '아직 창문에 도착한 온기가 없어요.', w.count ? `아직은 비밀이에요.\n${fmtWhen(w.revealAt)}, 당신의 창문이 열려요.` : `링크를 보내 친구들의 온기를 모아보세요.\n${fmtWhen(w.revealAt)}, 당신의 창문이 열려요.`);
+    else if (w.mode === 'secret') this.hint('오래 기다렸어요.', w.count ? '당신을 위해 남겨진 온기를\n이제 만나볼 시간이에요.' : '이번 겨울엔 창문이 조용했어요.\n다음 겨울엔 더 많은 온기가 머물 거예요.');
+    else if (!w.count) this.hint('아직 창문이 비어 있어요.', '링크를 보내 친구들의 온기를 모아보세요.');
+    else this.hint(`${w.count}개의 온기가 모였어요.`, '유리창에 입김을 불면, 모인 마음들이 나타나요.');
+  },
+  tickCountdown() {
+    const w = this.win; if (!w || w.mode !== 'secret' || w.revealed || this.state !== 'own') { clearInterval(this.cdIV); this.cdIV = null; return; }
+    const left = w.revealAt - (Date.now() + w.offset);
+    if (left > 0) { $('#cd').textContent = fmtLeft(left); return; }
+    $('#cd').textContent = '';
+    if (this.cdBusy) return; this.cdBusy = true;
+    Api.call('haah_window_get', { p_id: w.id }).then(o => {
+      const n = parseWindow(o);
+      if (n.revealed && n.items && this.win === w) { clearInterval(this.cdIV); this.cdIV = null; this.win = n; this.toOwn(); }
+    }).catch(() => { }).finally(() => setTimeout(() => { this.cdBusy = false; }, 5000));
+  },
+  async pollWindow() {
+    const w = this.win; if (this.state !== 'own' || !w || this.sheetOpen) return;
+    try {
+      const n = parseWindow(await Api.call('haah_window_get', { p_id: w.id })); if (this.win !== w || this.state !== 'own') return;
+      const added = n.count - w.count; this.win = n;
+      if (added > 0) { $('#menuBtn').classList.add('new'); this.toast(`새로운 온기 ${added}개가 도착했어요`); }
+      if (n.items && !this.pan && this.holdI < .02) { this.page = Math.min(this.page, n.pages - 1); this.redrawTrace(); this.updatePager(); }
+      if (added && !this.revealed) this.ownHints();
+    } catch (e) { }
+  },
+  updatePager() {
+    const w = this.win, n = w && w.items ? w.pages : 1, on = this.state === 'own' && n > 1;
+    document.body.classList.toggle('pages', on);
+    $('#pgPrev').disabled = this.page <= 0; $('#pgNext').disabled = this.page >= n - 1; $('#pgNum').textContent = on ? `${this.page + 1} / ${n}` : '';
+  },
+  goPage(d) {
+    const w = this.win; if (!w || !w.items || this.pan) return; const np = this.page + d;
+    if (np < 0 || np >= w.pages) return;
+    this.hideCap(); this.pan = { t: 0, dir: d, to: np, swapped: false };
+  },
+  // per-frame window animations: placing a new warmth, revealing neighbours, moving between panes
+  stepWindow(dt) {
+    const g = this.glass;
+    if (this.pan) {
+      const P = this.pan; P.t = Math.min(1, P.t + dt / (reduceMotion ? .5 : 1.6));
+      if (P.t < .5) { const u = P.t * 2; this.shift = P.dir * 1.08 * u * u * u; }
+      else {
+        if (!P.swapped) { P.swapped = true; this.page = P.to; g.clearTrace(); this.drops.clear(); this.redrawTrace(); this.updatePager(); this.afterReveal = 0; }
+        this.shift = -P.dir * 1.08 * (1 - easeOut((P.t - .5) * 2));
+      }
+      if (P.t >= 1) { this.shift = 0; this.pan = null; }
+      $('#wframe').style.transform = this.shift ? `translate3d(${(-this.shift * this.W).toFixed(1)}px,0,0)` : '';
+    }
+    if (this.place) {
+      const P = this.place; P.t = Math.min(1, P.t + dt / (reduceMotion ? .3 : 2.6)); const e = easeInOut(P.t);
+      const k = lerp(P.from.k, P.to.k, e), ox = lerp(P.from.ox, P.to.ox, e), oy = lerp(P.from.oy, P.to.oy, e), a = k / P.from.k, X = g.traceX;
+      X.setTransform(1, 0, 0, 1, 0, 0); X.clearRect(0, 0, g.trace.width, g.trace.height);
+      X.setTransform(a, 0, 0, a, ox - P.from.ox * a, oy - P.from.oy * a); X.drawImage(P.snap, 0, 0); X.setTransform(1, 0, 0, 1, 0, 0); g.dirty.clr = true;
+      if (P.t < .7) { const R = this.pane(); g.breathe(.45, dt, R.x + R.side / 2, R.y + R.side / 2, 1.35, false); } // keep the pane fogged so it can be seen
+      if (P.t >= 1) { this.place = null; this.afterPlace(P); }
+    }
+    if (this.spread) {
+      const S = this.spread; S.t += dt; const F = g.fadeX, r = g.M * g.s * (.06 + S.t * .5);
+      F.globalCompositeOperation = 'destination-out'; const gr = F.createRadialGradient(S.x, S.y, 0, S.x, S.y, r); gr.addColorStop(0, 'rgba(0,0,0,.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      F.fillStyle = gr; F.fillRect(S.x - r, S.y - r, r * 2, r * 2); F.globalCompositeOperation = 'source-over'; g.dirty.clr = true;
+      if (S.t > 3.4) { F.clearRect(0, 0, g.fade.width, g.fade.height); this.spread = null; }
+    }
+    if (this.state === 'vleft' && this.win && this.win.mode === 'secret') { this.vleftT += dt; if (this.vleftT > 2.4 && this.vleftT < 7) g.refog(dt * .3); } // a secret: the glass keeps it
+    const wt = this.state === 'own' && this.win && this.win.mode === 'secret' && this.win.revealed ? .24 : 0;
+    this.warmB += (wt - this.warmB) * Math.min(1, dt * .4);
+  },
+  showCap(m) {
+    const R = this.pane(), r = itemT(m, R).rect, cap = $('#wcap'); this.capItem = m;
+    $('#wcapText').textContent = `${m.nick ? 'from. ' + m.nick : '익명의 온기'} · ${fmtStamp(m.created)}`;
+    cap.classList.add('on'); const h = cap.offsetHeight || 34;
+    let y = r[1] + r[3] + 10; if (y + h > this.H - 150) y = Math.max(70, r[1] - h - 10);
+    cap.style.left = clamp(r[0] + r[2] / 2, 120, this.W - 120) + 'px'; cap.style.top = y + 'px';
+  },
+  hideCap() { this.capItem = null; const c = $('#wcap'); if (c) c.classList.remove('on'); },
+  async deleteWarmth(id) {
+    const w = this.win;
+    try { await Api.call('haah_warmth_delete', { p_window: w.id, p_warmth: id }); }
+    catch (e) { this.toast(errText(e)); return false; }
+    if (w.items) { w.items = w.items.filter(m => m.id !== id); w.pages = w.items.length ? Math.max(...w.items.map(m => m.page)) + 1 : 1; this.page = Math.min(this.page, w.pages - 1); }
+    w.count = Math.max(0, w.count - 1); this.hideCap(); this.redrawTrace(); this.updatePager(); this.toast('온기를 지웠어요');
+    return true;
+  },
+  askReport(id) {
+    const blind = !this.win.items;
+    this.sheet(`<h3>이 온기를 신고할까요?</h3><p class="txt">${blind ? '비밀 창문이라 당신은 내용을 볼 수 없지만, 운영자는 신고된 온기 하나만 확인할 수 있어요.' : '운영자가 내용을 확인하고, 필요하면 지울게요.'} 남긴 사람에게는 누가 신고했는지 알려지지 않아요.</p>
+      <div class="acts"><button class="btn ghost" data-a="close">취소</button><button class="btn" data-a="rep">신고하기</button><button class="btn" data-a="repdel">신고하고 지우기</button></div>`, {
+      close: () => this.closeSheet(),
+      rep: async () => { try { await Api.call('haah_report', { p_window: this.win.id, p_warmth: id, p_reason: 'owner-report' }); this.closeSheet(); this.toast('신고를 접수했어요. 운영자가 확인할게요'); } catch (e) { this.toast(errText(e)); } },
+      repdel: async () => { try { await Api.call('haah_report', { p_window: this.win.id, p_warmth: id, p_reason: 'owner-report+removed' }); this.closeSheet(); await this.deleteWarmth(id); } catch (e) { this.toast(errText(e)); } }
+    });
+  },
+  askDeleteWarmth(id) {
+    this.sheet(`<h3>이 온기를 창문에서 지울까요?</h3><p class="txt">지운 온기는 되돌릴 수 없어요.</p><div class="acts"><button class="btn ghost" data-a="close">취소</button><button class="btn" data-a="del">지우기</button></div>`,
+      { close: () => this.closeSheet(), del: async () => { if (await this.deleteWarmth(id)) this.closeSheet(); } });
+  },
+
+  /* ---------- sheet (menu, lists, login, confirm) ---------- */
+  sheet(html, handlers = {}) {
+    const box = $('#sheetIn'); box.innerHTML = html; this.sheetH = handlers;
+    $('#sheet').classList.add('on'); this.sheetOpen = true; this.holding = false;
+    const f = box.querySelector('input'); if (f && !IS_TOUCH) setTimeout(() => f.focus(), 300);
+  },
+  closeSheet() { const s = $('#sheet'); if (s) s.classList.remove('on'); this.sheetOpen = false; },
+  openMenu() {
+    const w = this.win; if (!w || !w.isOwner) return; this.hideCap();
+    const row = (a, label, icon, v, cls) => `<li><button class="r${cls ? ' ' + cls : ''}" data-a="${a}">${SVG(icon)}<span>${label}</span>${v ? `<span class="v">${esc(v)}</span>` : ''}</button></li>`;
+    const meta = [`온기 ${w.count}개${w.newCount ? ` · 새로 도착한 온기 ${w.newCount}개` : ''}`,
+      w.mode === 'secret' ? `비밀 창문 · ${fmtWhen(w.revealAt, true)}${w.revealed ? '에 열렸어요' : '에 열려요'}` : '일반 창문 · 남겨진 온기를 언제든 볼 수 있어요',
+      w.accepting ? '' : '지금은 새 온기를 받지 않고 있어요'].filter(Boolean).map(esc).join('<br>');
+    this.sheet(`<h3>${esc(winLabel(w))}</h3><p class="meta">${meta}</p><ul class="rows">
+      ${row('share', '창문 링크 공유하기', MI.share)}${row('story', '스토리 이미지 저장', MI.story)}
+      ${w.items && w.items.length ? row('image', '지금 보이는 창문 이미지 저장', MI.image) : ''}
+      ${row('edit', '창문 이름 · 창틀 · 풍경 바꾸기', MI.edit)}${row('arrivals', '도착한 온기 정리', MI.list, w.count ? w.count + '개' : '')}
+      ${row('accept', '새 온기 받기', MI.pause, w.accepting ? '켜짐' : '꺼짐')}
+      ${row('login', Auth.signedIn ? '로그인 정보' : '다른 기기에서도 열기', MI.key, Auth.signedIn ? Auth.email : '간편 로그인')}
+      ${row('mine', '나의 다른 창문', MI.windows)}${row('delete', '창문 지우기', MI.trash, '', 'warn')}</ul>`, {
+      share: () => this.toWShare(w, false),
+      story: () => { this.closeSheet(); this.saveStory(); },
+      image: async () => { this.closeSheet(); this.toast('창문 이미지를 만들고 있어요'); await new Promise(r => setTimeout(r, 30)); await saveCanvas(renderWindowImage(w, this.page), 'haah-window.png'); },
+      edit: () => { this.closeSheet(); this.toMake(w); },
+      arrivals: () => this.openArrivals(),
+      accept: async b => { try { w.accepting = await Api.call('haah_window_set_accepting', { p_id: w.id, p_on: !w.accepting }); b.querySelector('.v').textContent = w.accepting ? '켜짐' : '꺼짐'; this.toast(w.accepting ? '다시 새 온기를 받아요' : '이제 새 온기를 받지 않아요'); } catch (e) { this.toast(errText(e)); } },
+      login: () => Auth.signedIn ? this.openAccount() : this.openLogin({ why: 'device' }),
+      mine: () => this.go('#/me'),
+      delete: () => this.sheet(`<h3>이 창문을 지울까요?</h3><p class="txt">모인 온기 ${w.count}개도 함께 사라지고, 되돌릴 수 없어요.</p><div class="acts"><button class="btn ghost" data-a="close">취소</button><button class="btn" data-a="del">창문 지우기</button></div>`, {
+        close: () => this.closeSheet(),
+        del: async () => { try { await Api.call('haah_window_delete', { p_id: w.id }); Mine.remove(w.id); this.closeSheet(); this.toast('창문을 지웠어요'); this.go('#/me'); } catch (e) { this.toast(errText(e)); } }
+      })
+    });
+    $('#menuBtn').classList.remove('new'); w.newCount = 0;
+  },
+  async openArrivals() {
+    const w = this.win; let list;
+    try { list = await Api.call('haah_window_arrivals', { p_id: w.id }); } catch (e) { this.toast(errText(e)); return; }
+    const blind = w.mode === 'secret' && !w.revealed;
+    const lines = list.slice(0, 120).map(m => `<li class="line"><span>${esc(fmtStamp(m.created_at))}${blind ? '' : ' · ' + esc(m.nickname || '익명')}</span><button data-a="rep:${m.id}">신고</button><button data-a="del:${m.id}">지우기</button></li>`).join('');
+    this.sheet(`<h3>도착한 온기 ${list.length}개</h3><p class="txt">${blind ? '비밀 창문은 열리기 전까지 당신도 내용을 볼 수 없어요. 원치 않는 온기가 의심되면 도착한 시각을 보고 지우거나, 운영자에게 검토를 요청할 수 있어요. 운영자는 신고된 온기만 확인해요.' : '창문에 남은 온기를 눌러도 누가 남겼는지 보고, 지우거나 신고할 수 있어요.'}</p>
+      <ul class="rows">${lines || '<li class="line"><span>아직 도착한 온기가 없어요.</span></li>'}</ul>
+      <div class="acts">${blind && list.length ? '<button class="btn ghost" data-a="review">창문 전체 검토 요청</button>' : ''}<button class="btn" data-a="close">닫기</button></div>`, {
+      close: () => this.closeSheet(),
+      review: async () => { try { await Api.call('haah_report', { p_window: w.id, p_warmth: null, p_reason: 'window-review' }); this.toast('검토를 요청했어요. 운영자가 확인할게요'); } catch (e) { this.toast(errText(e)); } },
+      rep: id => this.askReport(id), del: id => this.askDeleteWarmth(id)
+    });
+  },
+  openLogin(opt = {}) {
+    if (!Store.server) return;
+    const prov = (CONFIG.oauthProviders || []).filter(p => ['kakao', 'google', 'apple', 'github'].includes(p));
+    const names = { kakao: '카카오로 계속하기', google: 'Google로 계속하기', apple: 'Apple로 계속하기', github: 'GitHub로 계속하기' };
+    this.loginAfter = opt.after || null;
+    const why = opt.why === 'create' ? '창문을 만들려면 간편 로그인이 필요해요.' : '로그인하면 다른 기기에서도 내 창문을 열고 관리할 수 있어요.';
+    this.sheet(`<h3>간편 로그인</h3><p class="txt">${why} 비밀번호는 필요 없어요. 이 기기에서 만든 창문은 로그인한 계정으로 옮겨져요.</p>
+      <div id="lgA"><label class="field"><small><span>이메일</span></small><input id="lgEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" enterkeyhint="send"></label>
+      <div class="acts"><button class="btn ghost" data-a="close">닫기</button><button class="btn" data-a="send">로그인 링크 받기</button></div>
+      ${prov.length ? `<div class="acts">${prov.map(p => `<button class="btn ghost" data-a="oa:${p}">${names[p]}</button>`).join('')}</div>` : ''}</div>
+      <div id="lgB" hidden><p class="txt">메일함을 확인해 주세요. 메일의 링크를 누르면 로그인돼요. 메일에 6자리 코드가 적혀 있다면 여기에 입력해도 돼요.</p>
+      <label class="field"><small><span>코드</span></small><input id="lgCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>
+      <div class="acts"><button class="btn ghost" data-a="close">닫기</button><button class="btn" data-a="verify">확인</button></div></div>`, {
+      close: () => this.closeSheet(),
+      send: async b => {
+        const email = $('#lgEmail').value.trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { this.toast('이메일 주소를 확인해 주세요'); return; }
+        b.disabled = true; try { sessionStorage.setItem('haah.return', location.hash && !location.hash.includes('token') ? location.hash : '#/me'); } catch (e) { }
+        try { await Auth.sendLink(email); this.lgEmail = email; $('#lgA').hidden = true; $('#lgB').hidden = false; }
+        catch (e) { this.toast(e.status === 429 ? '잠시 후 다시 시도해 주세요' : '메일을 보내지 못했어요'); } finally { b.disabled = false; }
+      },
+      verify: async b => {
+        const code = $('#lgCode').value.replace(/\s/g, ''); if (!code) return; b.disabled = true;
+        try { await Auth.verify(this.lgEmail, code); await this.afterLogin(); } catch (e) { this.toast('코드가 맞지 않거나 만료되었어요'); } finally { b.disabled = false; }
+      },
+      oa: p => { try { sessionStorage.setItem('haah.return', location.hash || '#/me'); } catch (e) { } Auth.oauth(p); }
+    });
+  },
+  async afterLogin() {
+    await Auth.user(); const n = await Mine.claim(); this.closeSheet();
+    this.toast(n ? `이 기기의 창문 ${n}개를 계정에 연결했어요` : '로그인했어요');
+    const f = this.loginAfter; this.loginAfter = null; f ? f() : this.route();
+  },
+  openAccount() {
+    this.sheet(`<h3>로그인 정보</h3><p class="txt">${esc(Auth.email)} 계정으로 로그인되어 있어요. 같은 이메일로 로그인하면 어느 기기에서든 내 창문을 열 수 있어요.</p>
+      <div class="acts"><button class="btn ghost" data-a="out">로그아웃</button><button class="btn" data-a="close">닫기</button></div>`, {
+      close: () => this.closeSheet(),
+      out: async () => { await Auth.logout(); this.closeSheet(); this.toast('로그아웃했어요'); this.route(); }
+    });
+  },
+
+  /* ---------- my windows ---------- */
+  async toMine() {
+    if (!this.needServer()) return;
+    this.leaveScene(); this.winMode(false); this.mode = 'letter';
+    this.setState('mine'); this.show('s-mine'); this.docks(null); $('#frame').classList.add('away'); this.zoomTo_(1.05, 2);
+    const list = $('#mineList'), note = $('#mineNote'); list.innerHTML = ''; note.textContent = '창문을 불러오는 중…';
+    $('#mineAuth').textContent = Auth.signedIn ? `${Auth.email} · 로그아웃` : '다른 기기에서 만든 창문이 있다면, 간편 로그인';
+    let rows = [];
+    if (await Auth.token()) { await Mine.claim(); try { rows = await Api.call('haah_my_windows', {}); } catch (e) { note.textContent = errText(e); return; } }
+    if (this.state !== 'mine') return;
+    note.textContent = rows.length ? '' : Mine.all().length && !Auth.s ? '이 기기에서 만든 창문의 로그인 정보가 사라졌어요. 간편 로그인으로 다시 연결해 주세요.' : '아직 만든 창문이 없어요.';
+    rows.forEach(r => {
+      const li = document.createElement('li'), b = document.createElement('button'), d = r.reveal_at ? new Date(r.reveal_at) : null;
+      const meta = r.mode === 'secret' ? `비밀 창문 · ${fmtWhen(d)}${d < new Date() ? '에 열렸어요' : '에 열려요'}` : '일반 창문';
+      b.innerHTML = `<span><b>${esc(r.title || (r.nickname ? r.nickname + '의 창문' : '이름 없는 창문'))}</b><small>${esc(meta)}${r.accepting ? '' : ' · 받기 멈춤'}</small></span><em class="${r.new_count ? 'new' : ''}">온기 ${r.count | 0}${r.new_count ? ` · 새 ${r.new_count}` : ''}</em>`;
+      b.addEventListener('click', () => this.go('#/w/' + r.id)); li.appendChild(b); list.appendChild(li);
+    });
+  },
+
+  bindWindowUI() {
+    $('#makeBtn').addEventListener('click', () => this.go('#/make'));
+    $('#mineBtn').addEventListener('click', () => this.go('#/me'));
+    $('#ownMakeBtn').addEventListener('click', () => this.go('#/make'));
+    $('#mineNew').addEventListener('click', () => this.go('#/make'));
+    $('#mineAuth').addEventListener('click', async () => { if (Auth.signedIn) { await Auth.logout(); this.toast('로그아웃했어요'); this.toMine(); } else this.openLogin({ why: 'device' }); });
+    $('#menuBtn').addEventListener('click', () => this.openMenu());
+    $('#ownShareBtn').addEventListener('click', () => this.win && this.toWShare(this.win, false));
+    $('#pgPrev').addEventListener('click', () => this.goPage(-1)); $('#pgNext').addEventListener('click', () => this.goPage(1));
+    $('#wcapDel').addEventListener('click', e => { e.stopPropagation(); this.capItem && this.askDeleteWarmth(this.capItem.id); });
+    $('#wcapReport').addEventListener('click', e => { e.stopPropagation(); this.capItem && this.askReport(this.capItem.id); });
+    $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') this.closeSheet(); });
+    $('#sheetIn').addEventListener('click', e => {
+      const b = e.target.closest('[data-a]'); if (!b || !this.sheetH) return; const [k, arg] = b.dataset.a.split(/:(.+)/);
+      const f = this.sheetH[k]; if (f) f(arg !== undefined ? arg : b);
+    });
+    $('#sheetIn').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); const b = e.target.closest('div').parentElement.querySelector('.acts .btn:not(.ghost)'); b && b.click(); } });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && this.sheetOpen) this.closeSheet(); if (this.state === 'own' && !this.sheetOpen && !e.target.closest('input,textarea')) { if (e.key === 'ArrowLeft') this.goPage(-1); if (e.key === 'ArrowRight') this.goPage(1); } });
+    // swipe between panes (owner view only — visitors draw)
+    let sx = null; this.canvas.addEventListener('pointerdown', e => { if (this.state === 'own') sx = [e.clientX, e.clientY, performance.now()]; });
+    this.canvas.addEventListener('pointerup', e => { if (!sx || this.state !== 'own') return; const dx = e.clientX - sx[0], dy = e.clientY - sx[1], dt = performance.now() - sx[2]; sx = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700) { this.swiped = true; this.goPage(dx < 0 ? 1 : -1); setTimeout(() => this.swiped = false, 50); } });
+    // make
+    $('#mkNext').addEventListener('click', () => { const total = this.mk.edit ? 2 : 3; if (this.mk.step < total) this.mkStep(this.mk.step + 1); else this.mkSubmit(); });
+    $('#mkBack').addEventListener('click', () => { if (this.mk.step > 1) this.mkStep(this.mk.step - 1); else if (this.mk.edit) this.go('#/w/' + this.mk.edit.id); else { this.ownHash = true; history.replaceState(null, '', Store.base()); this.toLanding(); } });
+    $$('.segb').forEach(b => b.addEventListener('click', () => this.mkSetMode(b.dataset.mode)));
+    $$('.chip').forEach(b => b.addEventListener('click', () => this.mkPreset(b.dataset.preset)));
+    $('#fBday').addEventListener('input', () => this.mkWhen()); $('#fCustom').addEventListener('input', () => this.mkWhen());
+    for (const [i, c, n] of [['#fTitle', '#cTitle', 24], ['#fOwn', '#cOwn', 16], ['#fGuide', '#cGuide', 80], ['#fNick', '#cNick', 12]]) $(i).addEventListener('input', () => $(c).textContent = `${$(i).value.length}/${n}`);
+    // visitor
+    $('#leaveForm').addEventListener('submit', e => { e.preventDefault(); document.activeElement && document.activeElement.blur(); this.leaveWarmth(); });
+    $('#leaveBack').addEventListener('click', () => { this.setState('write'); this.show('s-glass'); this.docks('dockWrite'); });
+  }
+});
 
 window.HAAH = App; // handy for debugging in devtools
 App.init();
 
 /* =====================================================================
-   README — enabling server-side sharing (Supabase, free tier is fine)
-   ---------------------------------------------------------------------
-   1) Create a Supabase project. In SQL Editor run:
-
-   create table public.haah_letters (
-     id         text primary key check (char_length(id) between 16 and 64),
-     scene      smallint not null check (scene between 0 and 5),
-     drawing    text not null check (char_length(drawing) < 300000),
-     to_name    text check (char_length(to_name)   <= 20),
-     from_name  text check (char_length(from_name) <= 20),
-     message    text check (char_length(message)   <= 120),
-     created_at timestamptz not null default now()
-   );
-   alter table public.haah_letters enable row level security;
-   -- No RLS policies on purpose: the anon key cannot list or read the table
-   -- directly. Letters are only reachable through these two functions, and
-   -- only by someone who already knows the unguessable 128-bit id.
-
-   create or replace function public.haah_create_letter(
-     p_id text, p_scene int, p_drawing text, p_to text, p_from text, p_message text)
-   returns text language sql security definer set search_path = public as $$
-     insert into haah_letters (id, scene, drawing, to_name, from_name, message)
-     values (p_id, p_scene, p_drawing, nullif(p_to,''), nullif(p_from,''), nullif(p_message,''))
-     returning id;
-   $$;
-
-   create or replace function public.haah_get_letter(p_id text)
-   returns table (scene smallint, drawing text, to_name text, from_name text, message text, created_at timestamptz)
-   language sql stable security definer set search_path = public as $$
-     select scene, drawing, to_name, from_name, message, created_at from haah_letters where id = p_id;
-   $$;
-
-   revoke all on function public.haah_create_letter(text,int,text,text,text,text) from public;
-   revoke all on function public.haah_get_letter(text) from public;
-   grant execute on function public.haah_create_letter(text,int,text,text,text,text) to anon;
-   grant execute on function public.haah_get_letter(text) to anon;
-
-   2) Put the project URL and anon key into CONFIG at the top of this script
-      (Project Settings → API). The anon key is meant to be public.
-   3) Deploy this folder (index.html, css/, js/, og.jpg) to any static host over HTTPS
-      (Netlify, Vercel, GitHub Pages, Cloudflare Pages). HTTPS is required for
-      the microphone. Set og:image to the absolute URL of og.jpg.
+   SERVER SETUP — see SETUP.md (step by step) and supabase/schema.sql.
+   Settings live in js/config.js. Without them the 1:1 breath letter
+   still works (packed into the link); shared windows need the server.
    ===================================================================== */

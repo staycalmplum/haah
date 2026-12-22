@@ -6,19 +6,19 @@
 <meta name="theme-color" content="#192C40">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <meta name="referrer" content="no-referrer">
-<title>HAAH — A little warmth for someone.</title>
-<meta name="description" content="사라지는 글씨, 사라지지 않는 마음. 차가운 유리창에 당신의 온기를 남겨보세요.">
+<title>HAAH — 서로의 온기가 모이는 곳</title>
+<meta name="description" content="서로의 온기가 모이는 곳. 겨울 창문을 만들고, 친구들이 입김으로 남긴 손글씨를 모아보세요.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://staycalmplum.github.io/haah/">
 <meta property="og:site_name" content="HAAH">
-<meta property="og:title" content="HAAH — 누군가 당신에게 온기를 남겼어요">
-<meta property="og:description" content="유리창에 입김을 불면, 숨겨진 마음이 나타나요.">
+<meta property="og:title" content="HAAH — 서로의 온기가 모이는 곳">
+<meta property="og:description" content="내 창문에 너의 입김을 남겨줘. 글씨도, 그림도, 아무 말도 좋아.">
 <meta property="og:image" content="https://staycalmplum.github.io/haah/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="HAAH — A little warmth for someone.">
-<meta name="twitter:description" content="유리창에 입김을 불면, 숨겨진 마음이 나타나요.">
+<meta name="twitter:title" content="HAAH — 서로의 온기가 모이는 곳">
+<meta name="twitter:description" content="내 창문에 너의 입김을 남겨줘. 글씨도, 그림도, 아무 말도 좋아.">
 <meta name="twitter:image" content="https://staycalmplum.github.io/haah/og.jpg">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -30,19 +30,27 @@
 <body data-state="boot">
 <canvas id="glass" aria-label="입김이 서린 유리창"></canvas>
 <div id="frame" aria-hidden="true"></div>
+<canvas id="wframe" aria-hidden="true"></canvas>
 
 <div class="ui">
   <div id="top">
     <div class="mark">HAAH</div>
-    <button class="iconbtn p" id="soundTop" aria-label="환경음 켜기" title="환경음"></button>
+    <div class="topr">
+      <button class="iconbtn p" id="menuBtn" aria-label="창문 설정" title="창문 설정"><svg class="i" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg><i class="dot"></i></button>
+      <button class="iconbtn p" id="soundTop" aria-label="환경음 켜기" title="환경음"></button>
+    </div>
   </div>
 
   <section class="screen" id="s-landing" aria-label="HAAH">
     <h1 class="logo breathe" id="logo">HAAH</h1>
     <p class="slogan l-a d1">A little warmth for someone.</p>
-    <p class="copy-main l-a d2">사라지는 글씨,<br>사라지지 않는 마음.</p>
-    <p class="copy-sub l-a d3">차가운 유리창에 당신의 온기를 남겨보세요.</p>
-    <button class="btn p l-a d4" id="startBtn">온기 남기기</button>
+    <p class="copy-main l-a d2">서로의 온기가 모이는 곳.</p>
+    <p class="copy-sub l-a d3">올겨울, 당신의 창문에는<br>어떤 마음들이 머물까요?</p>
+    <div class="choices l-a d4">
+      <button class="btn p" id="makeBtn">나의 창문 만들기</button>
+      <button class="textlink p" id="startBtn">또는, 한 사람에게 <u>입김 편지 보내기</u></button>
+      <button class="textlink small p" id="mineBtn" hidden>내 창문 보기</button>
+    </div>
   </section>
 
   <section class="screen" id="s-select" aria-label="겨울 풍경 선택">
@@ -56,7 +64,12 @@
 
   <section class="screen" id="s-glass" aria-live="polite">
     <div id="recvTo"></div>
-    <div class="hint" id="hint"><p class="h1" id="h1"></p><p class="h2" id="h2"></p></div>
+    <div id="winHead"></div>
+    <div class="hint" id="hint"><p class="h1" id="h1"></p><p class="h2" id="h2"></p><p class="guide" id="guide"></p><p class="cd" id="cd"></p></div>
+    <button class="pgnav p" id="pgPrev" aria-label="왼쪽 창문"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+    <button class="pgnav p" id="pgNext" aria-label="오른쪽 창문"><svg class="i" viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></button>
+    <div id="pgNum"></div>
+    <div id="wcap" class="p"><span id="wcapText"></span><span class="acts" id="wcapActs"><button id="wcapReport">신고</button><button id="wcapDel">지우기</button></span></div>
     <div id="recvLetter"><div class="to" id="rlTo"></div><div class="msg" id="rlMsg"></div><div class="from" id="rlFrom"></div></div>
     <div class="micnote" id="micnote"></div>
 
@@ -81,11 +94,74 @@
       <button class="hold p" id="recvHold" aria-label="길게 눌러 입김 불기"><div class="ring"><svg class="i" viewBox="0 0 24 24"><path d="M4 9.2c2-1.6 4-1.6 6 0s4 1.6 6 0M4 13.2c2-1.6 4-1.6 6 0s4 1.6 6 0M7.5 17.2c1.5-1.1 3-1.1 4.5 0s3 1.1 4.5 0"/></svg></div><span id="recvHoldLbl">길게 눌러 입김 불기</span></button>
       <div class="side" id="recvSide"></div>
     </div>
+    <div class="dock" id="dockOwn">
+      <div class="side"><button class="tool p" data-act="mic" aria-label="마이크로 입김 불기"><div class="c"><i class="lvl"></i><svg class="i" viewBox="0 0 24 24"><path d="M12 3.8a2.6 2.6 0 0 1 2.6 2.6v5.1a2.6 2.6 0 0 1-5.2 0V6.4A2.6 2.6 0 0 1 12 3.8zM6.4 11.2a5.6 5.6 0 0 0 11.2 0M12 16.8V20M9 20h6"/></svg></div><span>마이크</span></button></div>
+      <button class="hold p" aria-label="길게 눌러 입김 불기"><div class="ring"><svg class="i" viewBox="0 0 24 24"><path d="M4 9.2c2-1.6 4-1.6 6 0s4 1.6 6 0M4 13.2c2-1.6 4-1.6 6 0s4 1.6 6 0M7.5 17.2c1.5-1.1 3-1.1 4.5 0s3 1.1 4.5 0"/></svg></div><span>길게 눌러 입김 불기</span></button>
+      <div class="side"><button class="tool p" id="ownShareBtn" aria-label="창문 링크 공유"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M10.2 13.8a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M13.8 10.2a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><span>링크</span></button></div>
+    </div>
     <div class="dock" id="dockRecvDone">
       <button class="hold small p" aria-label="길게 눌러 다시 입김 불기"><div class="ring"><svg class="i" viewBox="0 0 24 24"><path d="M4 9.2c2-1.6 4-1.6 6 0s4 1.6 6 0M4 13.2c2-1.6 4-1.6 6 0s4 1.6 6 0M7.5 17.2c1.5-1.1 3-1.1 4.5 0s3 1.1 4.5 0"/></svg></div><span>다시 입김</span></button>
       <button class="tool p" data-act="mic" aria-label="마이크로 입김 불기"><div class="c"><i class="lvl"></i><svg class="i" viewBox="0 0 24 24"><path d="M12 3.8a2.6 2.6 0 0 1 2.6 2.6v5.1a2.6 2.6 0 0 1-5.2 0V6.4A2.6 2.6 0 0 1 12 3.8zM6.4 11.2a5.6 5.6 0 0 0 11.2 0M12 16.8V20M9 20h6"/></svg></div><span>마이크</span></button>
       <button class="tool p" id="keepBtn" aria-label="편지 간직하기"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-3.6L7 20z"/></svg></div><span>간직하기</span></button>
       <button class="tool done p" id="replyBtn" aria-label="나도 온기 보내기" style="width:86px"><div class="c" style="width:80px"><svg class="i" viewBox="0 0 24 24"><path d="M4 11.6 20 5l-6.2 15.4-2.8-6.1z"/></svg></div><span>나도 온기 보내기</span></button>
+    </div>
+  </section>
+
+  <section class="screen" id="s-make" aria-label="나의 창문 만들기">
+    <div class="head"><h2 id="mkTitle"></h2><p id="mkSub"></p></div>
+    <div class="make p" id="make">
+      <div class="mk-step" data-step="1">
+        <div class="caption" id="frCaption"></div>
+        <div class="opts" id="frameOpts" role="radiogroup" aria-label="창틀 디자인"></div>
+        <div class="caption" id="caption2"></div>
+        <div class="strip p"><div class="film" id="film2"></div></div>
+      </div>
+      <div class="mk-step form" data-step="2">
+        <label class="field"><small><span>창문의 이름</span><span id="cTitle">0/24</span></small><input id="fTitle" maxlength="24" placeholder="우리의 겨울 창문" enterkeyhint="next"></label>
+        <label class="field"><small><span>창문 주인의 닉네임</span><span id="cOwn">0/16</span></small><input id="fOwn" maxlength="16" placeholder="친구들이 알아볼 이름" enterkeyhint="next"></label>
+        <label class="field"><small><span>방문자에게 보여줄 한마디</span><span id="cGuide">0/80</span></small><textarea id="fGuide" maxlength="80" placeholder="올겨울, 하고 싶은 말을 남겨줘"></textarea></label>
+      </div>
+      <div class="mk-step" data-step="3">
+        <div class="seg" role="radiogroup" aria-label="창문의 공개 방식">
+          <button class="segb on" data-mode="open" role="radio"><b>일반 창문</b><span>남겨진 온기를 언제든 볼 수 있어요.</span></button>
+          <button class="segb" data-mode="secret" role="radio"><b>비밀 창문</b><span>정한 날이 오기 전까지는 아무도 볼 수 없어요.</span></button>
+        </div>
+        <div class="secret-opts" id="secretOpts">
+          <div class="chips" role="radiogroup" aria-label="공개 날짜">
+            <button class="chip on" data-preset="xmas">크리스마스</button><button class="chip" data-preset="newyear">새해 첫날</button><button class="chip" data-preset="birthday">나의 생일</button><button class="chip" data-preset="custom">직접 선택</button>
+          </div>
+          <label class="field datef" id="bdayField"><small><span>생일</span></small><input type="date" id="fBday"></label>
+          <label class="field datef" id="customField"><small><span>공개 날짜와 시간</span></small><input type="datetime-local" id="fCustom"></label>
+          <p class="when" id="whenText"></p>
+        </div>
+      </div>
+      <div class="row"><button type="button" class="btn ghost" id="mkBack">이전</button><span class="stepn" id="mkStepN"></span><button type="button" class="btn" id="mkNext">다음</button></div>
+    </div>
+  </section>
+
+  <section class="screen" id="s-leave" aria-label="온기 남기기">
+    <form class="form p" id="leaveForm" autocomplete="off">
+      <h2>이 온기를 남길까요?</h2>
+      <p>남긴 뒤에는 누구도 고치거나 옮길 수 없어요.<br>이름은 남기지 않아도 괜찮아요.</p>
+      <label class="field"><small><span>닉네임 (선택)</span><span id="cNick">0/12</span></small><input id="fNick" maxlength="12" placeholder="비워 두면 익명" enterkeyhint="done"></label>
+      <div class="row"><button type="button" class="btn ghost" id="leaveBack">더 쓰기</button><button type="submit" class="btn" id="leaveBtn">온기 남기기</button></div>
+    </form>
+  </section>
+
+  <section class="screen" id="s-left" aria-label="온기를 남겼어요">
+    <h2>당신의 온기가 창문에 머물렀어요.</h2>
+    <p class="sub">작은 마음 하나가<br>누군가의 겨울을 따뜻하게 만들 거예요.</p>
+    <p class="note" id="leftNote"></p>
+    <button class="btn p" id="ownMakeBtn">나도 창문 만들기</button>
+  </section>
+
+  <section class="screen" id="s-mine" aria-label="나의 창문">
+    <div class="mine p">
+      <h2>나의 창문</h2>
+      <ul id="mineList"></ul>
+      <p class="note" id="mineNote"></p>
+      <div class="row"><button class="btn" id="mineNew">새 창문 만들기</button></div>
+      <button class="textlink small" id="mineAuth"></button>
     </div>
   </section>
 
@@ -101,25 +177,30 @@
   </section>
 
   <section class="screen" id="s-share" aria-label="편지 공유하기">
-    <h2>당신의 마음이 준비되었어요.</h2>
-    <p class="sub">상대방이 입김을 불면<br>당신이 남긴 마음이 나타날 거예요.</p>
+    <h2 id="shTitle">당신의 마음이 준비되었어요.</h2>
+    <p class="sub" id="shSub">상대방이 입김을 불면<br>당신이 남긴 마음이 나타날 거예요.</p>
     <div class="linkline p"><span id="linkText"></span></div>
     <p class="note" id="shareNote"></p>
     <div class="actions">
       <button class="tool p" id="copyBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M10.2 13.8a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M13.8 10.2a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><span>링크 복사</span></button>
       <button class="tool p" id="nativeShareBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M8 7.8 12 4l4 3.8M5.5 12.5V19h13v-6.5"/></svg></div><span>공유하기</span></button>
       <button class="tool p" id="qrBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 4.5h5.5V10H4.5zM14 4.5h5.5V10H14zM4.5 14H10v5.5H4.5zM14 14h2.2v2.2H14zM17.3 17.3h2.2v2.2h-2.2zM14 19.5h2.2M19.5 14h-2.2"/></svg></div><span>QR코드</span></button>
+      <button class="tool p" id="storyBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M8 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 19V5A1.5 1.5 0 0 1 8 3.5zM10.5 17h3"/></svg></div><span>스토리 이미지</span></button>
       <button class="tool p" id="saveImgBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M12 4.5v10M8 10.8l4 3.9 4-3.9M5.5 19h13"/></svg></div><span>이미지 저장</span></button>
       <button class="tool p" id="newBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></svg></div><span>새 편지</span></button>
+      <button class="tool p" id="toWinBtn"><div class="c"><svg class="i" viewBox="0 0 24 24"><path d="M5 4.5h14v15H5zM5 12h14M12 4.5v15"/></svg></div><span>내 창문</span></button>
     </div>
+    <button class="textlink small p" id="shareLogin" hidden>다른 기기에서도 이 창문을 열려면, 간편 로그인</button>
   </section>
 
   <section class="screen" id="s-msg"><p id="msgText"></p><button class="btn p" id="msgBtn">새로운 편지 쓰기</button></section>
 </div>
 
 <div id="qr" class="p" role="dialog" aria-label="QR코드"><canvas id="qrCanvas" width="10" height="10"></canvas><p id="qrNote"></p><button class="btn" id="qrClose">닫기</button></div>
+<div id="sheet" role="dialog" aria-modal="true"><div class="sheet-in p" id="sheetIn"></div></div>
 <div id="toast" role="status"></div>
 
+<script src="js/config.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
