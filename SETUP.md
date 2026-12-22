@@ -1,5 +1,8 @@
 # HAAH 서버 연결 안내 (Supabase)
 
+> 2026년 12월 22일에 Supabase 프로젝트 `haah`(서울 리전)를 만들고 아래 1~4단계를 모두 마쳤어요.
+> `supabase/schema.sql`이 바뀌면 SQL Editor에서 다시 실행하면 돼요.
+
 "나의 창문 만들기"는 여러 기기에서 온기가 모여야 하기 때문에 데이터베이스가 필요해요.
 아래 순서대로 한 번만 설정하면 돼요. 무료 플랜으로 충분해요.
 
@@ -34,7 +37,7 @@
    - **Site URL**: `https://staycalmplum.github.io/haah/`
    - **Redirect URLs**에도 같은 주소를 추가해요.
    - 이 설정이 있어야 로그인 메일의 링크를 눌렀을 때 HAAH로 돌아와요.
-5. (선택) 메일에 6자리 코드도 넣고 싶다면 **Authentication** → **Emails** → **Magic Link** 템플릿 본문에 `{{ .Token }}`을 추가해요.
+5. (선택, 무료 플랜에서는 SMTP를 연결해야 가능) 메일에 6자리 코드도 넣고 싶다면 **Authentication** → **Emails** → **Magic Link** 템플릿 본문에 `{{ .Token }}`을 추가해요.
    - 앱의 로그인 창에는 링크를 누르는 방법과 코드를 입력하는 방법이 둘 다 있어요.
 
 > **이메일 발송 한도:** Supabase 기본 메일 발송기는 시간당 몇 통까지만 보낼 수 있어요.
